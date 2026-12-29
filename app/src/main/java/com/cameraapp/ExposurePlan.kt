@@ -64,8 +64,8 @@ data class ExposurePlan(
         ): ExposurePlan {
             // Split evenly, so 20 s on a 16 s sensor becomes 2 x 10 s.
             val pieces = max(1, ceil(totalNs.toDouble() / limits.maxExposureNs).toInt())
-            var frameNs = max(limits.minExposureNs, totalNs / pieces)
-            val iso: Int
+            var frameNs = max(limits.minExposureNs, split(totalNs, pieces.toLong()))
+            var iso: Int
             if (manualIso != null || metered == null) {
                 iso = (manualIso ?: 100).coerceIn(limits.minIso, limits.maxIso)
             } else {
@@ -76,6 +76,11 @@ data class ExposurePlan(
                 if (wanted < limits.minIso && blend != Blend.ADD) {
                     frameNs = (target / limits.minIso).toLong()
                         .coerceIn(limits.minExposureNs, frameNs)
+                    if (frameNs > limits.minFrameNs) {
+                        // Fit whole frames into the time, and raise the ISO to make up for the trim.
+                        frameNs = split(totalNs, ceil(totalNs.toDouble() / frameNs).toLong())
+                        iso = (target / frameNs).roundToInt().coerceIn(limits.minIso, limits.maxIso)
+                    }
                 }
             }
             val interval = max(frameNs, limits.minFrameNs)
@@ -87,6 +92,9 @@ data class ExposurePlan(
             val light = frameNs.toDouble() * iso * if (blend == Blend.ADD) frames else 1
             return ExposurePlan(totalNs, frameNs, iso, frames, metered?.let { log2(light / it) })
         }
+
+        /** Rounds up, so that a lost nanosecond never calls for one more frame. */
+        private fun split(totalNs: Long, parts: Long) = (totalNs + parts - 1) / parts
 
         /** Keeps the sums in [FrameStacker] inside an Int. */
         const val MAX_FRAMES = 30_000

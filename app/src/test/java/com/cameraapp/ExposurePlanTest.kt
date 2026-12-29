@@ -37,6 +37,21 @@ class ExposurePlanTest {
         assertEquals(0.0, p.evOffset!!, 0.01)
     }
 
+    @Test fun `whole frames fill the time when one would be too bright`() {
+        // The meter allows 3.1 s at ISO 50, so 4 s must become 2 x 2 s, not one frame of 3.1 s.
+        val p = plan(4 * second, null, 3.1 * second * 50)
+        assertEquals(2, p.frames)
+        assertEquals(2 * second, p.frameNs)
+        assertFalse(p.isCovered(0))
+        assertTrue(p.isCovered(2 * second))
+        assertEquals(0.0, p.evOffset!!, 0.02)
+        for (tenths in 1..79) {
+            val q = plan(10 * second, null, tenths * 0.1 * second * 50)
+            assertEquals(10.0 * second, q.frames.toDouble() * q.frameNs, 1000.0)
+            assertEquals(0.0, q.evOffset!!, 0.02)
+        }
+    }
+
     @Test fun `auto iso drops as time grows`() {
         val dim = 0.1 * second * 3200
         assertEquals(320, plan(second, null, dim).iso)
