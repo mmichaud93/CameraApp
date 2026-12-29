@@ -14,7 +14,6 @@ import android.os.Looper
 import android.os.SystemClock
 import android.view.Gravity
 import android.view.KeyEvent
-import android.view.OrientationEventListener
 import android.view.ScaleGestureDetector
 import android.view.TextureView
 import android.view.View
@@ -32,7 +31,6 @@ class MainActivity : Activity(), CameraController.Events {
 
     private lateinit var ui: ActivityMainBinding
     private lateinit var camera: CameraController
-    private lateinit var orientation: OrientationEventListener
     private val prefs by lazy { getPreferences(MODE_PRIVATE) }
     private val clock = Handler(Looper.getMainLooper())
 
@@ -54,7 +52,10 @@ class MainActivity : Activity(), CameraController.Events {
     private var opened = false
     private var ready = false
     private var phase = Phase.IDLE
-    private var deviceRotation = 0
+
+    /** How far the phone is turned clockwise. Read from the screen, so a photo saves the way it looked. */
+    @Suppress("DEPRECATION")
+    private val deviceRotation get() = (360 - windowManager.defaultDisplay.rotation * 90) % 360
 
     private enum class Phase { IDLE, COUNTDOWN, EXPOSING, SAVING }
 
@@ -82,11 +83,6 @@ class MainActivity : Activity(), CameraController.Events {
             WindowInsets.CONSUMED
         }
         camera = CameraController(applicationContext, this)
-        orientation = object : OrientationEventListener(this) {
-            override fun onOrientationChanged(degrees: Int) {
-                if (degrees != ORIENTATION_UNKNOWN) deviceRotation = (degrees + 45) / 90 * 90 % 360
-            }
-        }
         // Turning from one landscape side to the other changes no size, so only this reports it.
         getSystemService(DisplayManager::class.java).registerDisplayListener(turned, clock)
         ui.root.addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ -> ui.root.post(::arrange) }
@@ -342,7 +338,6 @@ class MainActivity : Activity(), CameraController.Events {
     override fun onResume() {
         super.onResume()
         resumed = true
-        orientation.enable()
         if (checkSelfPermission(Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED) openCamera()
         else if (!asked) { asked = true; requestPermissions(arrayOf(Manifest.permission.CAMERA), 1) }
         else say("Allow the camera in Settings to use this app")
@@ -352,7 +347,6 @@ class MainActivity : Activity(), CameraController.Events {
 
     override fun onPause() {
         resumed = false
-        orientation.disable()
         clock.removeCallbacksAndMessages(null)
         if (phase == Phase.COUNTDOWN) phase = Phase.IDLE
         closeCamera()
@@ -392,7 +386,7 @@ class MainActivity : Activity(), CameraController.Events {
     private fun render() {
         val idle = phase == Phase.IDLE
         // Do not turn the screen mid-shot.
-        requestedOrientation = if (idle) ActivityInfo.SCREEN_ORIENTATION_SENSOR
+        requestedOrientation = if (idle) ActivityInfo.SCREEN_ORIENTATION_FULL_SENSOR
         else ActivityInfo.SCREEN_ORIENTATION_LOCKED
         val long = mode == Mode.LONG
         val current = lens
@@ -400,7 +394,7 @@ class MainActivity : Activity(), CameraController.Events {
         ui.zoomBar.progress = current?.zoom?.stepFor(zoom) ?: 0
         ui.zoomBar.isEnabled = idle && !zoomLocked
         ui.zoomLock.mark(if (zoomLocked) "Zoom locked" else "Lock zoom", zoomLocked)
-        ui.stabiliser.mark(if (stabilise) "Lens steady: on" else "Lens steady: off", stabilise)
+        ui.stabiliser.mark(if (stabilise) "Steady: on" else "Steady: off", stabilise)
         ui.stabiliser.isEnabled = idle && current?.hasStabiliser == true
         ui.focus.mark(focus.label, focus != Focus.AUTO)
         ui.focus.isEnabled = idle
