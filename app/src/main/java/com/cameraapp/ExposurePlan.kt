@@ -23,7 +23,17 @@ data class SensorLimits(
     val minIso: Int,
     val maxIso: Int,
     val minFrameNs: Long,
-)
+) {
+    /** Tightened to the range one lens reports; a null bound, or one that leaves nothing, changes nothing. */
+    fun within(minNs: Long?, maxNs: Long?, isoFrom: Int?, isoTo: Int?): SensorLimits {
+        val low = max(minExposureNs, minNs ?: minExposureNs)
+        val high = min(maxExposureNs, maxNs ?: maxExposureNs)
+        val isoLow = max(minIso, isoFrom ?: minIso)
+        val isoHigh = min(maxIso, isoTo ?: maxIso)
+        if (low > high || isoLow > isoHigh) return this
+        return SensorLimits(low, high, isoLow, isoHigh, minFrameNs)
+    }
+}
 
 /** How to reach [totalNs]: one sensor exposure, or many short ones back to back. */
 data class ExposurePlan(
@@ -36,9 +46,9 @@ data class ExposurePlan(
 ) {
     val stacked get() = frames > 1
 
-    /** True once frames that began [sinceFirstNs] apart cover the time asked for. */
-    fun isCovered(sinceFirstNs: Long) =
-        !stacked || sinceFirstNs + frameNs >= totalNs - frameNs / 2
+    /** True once frames of [actualNs], the last begun [sinceFirstNs] after the first, cover the time asked for. */
+    fun isCovered(sinceFirstNs: Long, actualNs: Long = frameNs) =
+        !stacked || sinceFirstNs + actualNs >= totalNs - actualNs / 2
 
     companion object {
         /**

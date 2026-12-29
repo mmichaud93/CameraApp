@@ -42,6 +42,7 @@ class MainActivity : Activity(), CameraController.Events {
     private var timeNs = 4_000_000_000L
     private var manualIso: Int? = null
     private var metered: Double? = null
+    private var activeLimits: SensorLimits? = null
 
     private var resumed = false
     private var opened = false
@@ -143,6 +144,7 @@ class MainActivity : Activity(), CameraController.Events {
             focus = Focus.AUTO
             zoomLocked = false
             metered = null
+            activeLimits = null
             closeCamera()
             openCamera()
         }
@@ -212,7 +214,7 @@ class MainActivity : Activity(), CameraController.Events {
         camera.startLong(plan, blend, deviceRotation)
     }
 
-    private fun plan() = lens?.limits?.let { ExposurePlan.create(timeNs, manualIso, metered, it, blend) }
+    private fun plan() = (activeLimits ?: lens?.limits)?.let { ExposurePlan.create(timeNs, manualIso, metered, it, blend) }
 
     override fun onKeyDown(keyCode: Int, event: KeyEvent): Boolean {
         if (keyCode != KeyEvent.KEYCODE_VOLUME_DOWN && keyCode != KeyEvent.KEYCODE_VOLUME_UP) {
@@ -231,8 +233,9 @@ class MainActivity : Activity(), CameraController.Events {
         render()
     }
 
-    override fun onMeter(metered: Double) {
+    override fun onMeter(metered: Double, limits: SensorLimits?) {
         if (phase == Phase.EXPOSING) return
+        activeLimits = limits
         this.metered = metered
         renderPlan()
     }

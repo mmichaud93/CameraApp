@@ -50,6 +50,20 @@ class ExposurePlanTest {
         assertEquals(50, plan(32 * second, null, 16.0 * second * 100, Blend.ADD).iso)
     }
 
+    @Test fun `a lens with a shorter limit gets more frames`() {
+        val wide = limits.within(20_000, second, 40, 800)
+        assertEquals(SensorLimits(20_000, second, 50, 800, 33_000_000), wide)
+        assertEquals(4, ExposurePlan.create(4 * second, 100, null, wide, Blend.SMOOTH).frames)
+        assertEquals(limits, limits.within(null, null, null, null))
+        assertEquals(limits, limits.within(null, null, 5000, 6000))
+    }
+
+    @Test fun `coverage follows the time the camera really used`() {
+        val p = plan(20 * second, 100, null)
+        assertFalse(p.isCovered(10 * second, 2 * second))
+        assertTrue(p.isCovered(18 * second, 2 * second))
+    }
+
     @Test fun `iso stays in range`() {
         assertEquals(3200, plan(second, 9999, null).iso)
         assertEquals(3200, plan(second, null, 1e18).iso)

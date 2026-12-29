@@ -58,7 +58,8 @@ class CameraController(private val context: Context, private val events: Events)
 
     interface Events {
         fun onPreview()
-        fun onMeter(metered: Double)
+        /** A light reading, with the limits of the lens in use: a zoom camera may switch lenses. */
+        fun onMeter(metered: Double, limits: SensorLimits?)
         fun onExposing(plan: ExposurePlan)
         fun onFrames(count: Int)
         fun onProcessing()
@@ -71,6 +72,11 @@ class CameraController(private val context: Context, private val events: Events)
     private class LongJob(val plan: ExposurePlan, val blend: Blend, val rotation: Int, val size: Size) {
         val stacker = FrameStacker(size.width, size.height, blend)
         var firstTimestamp = -1L
+        var lastTimestamp = -1L
+
+        /** What the camera says it did, which can differ from what we asked for. */
+        var actualFrameNs: Long? = null
+        var actualIso: Int? = null
         var ended = false
     }
 
@@ -95,6 +101,7 @@ class CameraController(private val context: Context, private val events: Events)
     private var lastDistance: Float? = null
     private var lastMeterEvent = 0L
     private var exposing = false
+    private var lensLimits: Pair<String, SensorLimits?>? = null
 
     // Owned by the stack thread.
     private var job: LongJob? = null
@@ -129,6 +136,21 @@ class CameraController(private val context: Context, private val events: Events)
         val map = c.get(Info.SCALER_STREAM_CONFIGURATION_MAP) ?: return null
         val frame = map.getOutputMinFrameDuration(ImageFormat.YUV_420_888, stackSize(c))
         return SensorLimits(time.lower, time.upper, iso.lower, iso.upper, max(frame, 1_000_000L))
+    }
+
+    /** The limits of the lens behind [result]; on a zoom camera they differ from lens to lens. */
+    private fun activeLimits(result: CaptureResult): SensorLimits? {
+        val c = info ?: return null
+        val physical = result.get(CaptureResult.LOGICAL_MULTI_CAMERA_ACTIVE_PHYSICAL_ID) ?: ""
+        lensLimits?.let { (id, limits) -> if (id == physical) return limits }
+        val whole = limits(c, c.get(Info.REQUEST_AVAILABLE_CAPABILITIES) ?: intArrayOf())
+        val part = if (physical.isEmpty()) null else runCatching { manager.getCameraCharacteristics(physical) }.getOrNull()
+        val time = part?.get(Info.SENSOR_INFO_EXPOSURE_TIME_RANGE)
+        val iso = part?.get(Info.SENSOR_INFO_SENSITIVITY_RANGE)
+        val limits = whole?.within(time?.lower, time?.upper, iso?.lower, iso?.upper)
+        Log.i(TAG, "Lens '$physical': $limits")
+        lensLimits = physical to limits
+        return limits
     }
 
     fun open(lens: Lens, texture: SurfaceTexture, mode: Mode, zoom: Float, stabilise: Boolean, focus: Focus) =
@@ -290,7 +312,8 @@ class CameraController(private val context: Context, private val events: Events)
             val iso = result.get(CaptureResult.SENSOR_SENSITIVITY) ?: return
             val boost = (result.get(CaptureResult.CONTROL_POST_RAW_SENSITIVITY_BOOST) ?: 100) / 100.0
             lastMeterEvent = now
-            main.post { events.onMeter(time.toDouble() * iso * boost) }
+            val limits = activeLimits(result)
+            main.post { events.onMeter(time.toDouble() * iso * boost, limits) }
         }
     }
 
@@ -351,14 +374,15 @@ class CameraController(private val context: Context, private val events: Events)
 
     private fun expose(opened: CameraDevice, live: CameraCaptureSession, target: ImageReader, started: LongJob) {
         val plan = started.plan
-        val template = if (plan.stacked) CameraDevice.TEMPLATE_PREVIEW else CameraDevice.TEMPLATE_STILL_CAPTURE
-        val request = opened.createCaptureRequest(template).apply {
+        // Not the still template: it may hand back a frame taken before the shutter opened.
+        val request = opened.createCaptureRequest(CameraDevice.TEMPLATE_PREVIEW).apply {
             addTarget(target.surface)
             if (plan.stacked) addTarget(previewSurface!!)
             holdFrame()
             // Focus and colour must not shift while the shutter is open.
             if (focus == Focus.AUTO) lastDistance?.let { focusAt(it) }
             set(CaptureRequest.CONTROL_AWB_LOCK, true)
+            set(CaptureRequest.CONTROL_ENABLE_ZSL, false)
             set(CaptureRequest.CONTROL_AE_MODE, CameraMetadata.CONTROL_AE_MODE_OFF)
             set(CaptureRequest.SENSOR_EXPOSURE_TIME, plan.frameNs)
             set(CaptureRequest.SENSOR_SENSITIVITY, plan.iso)
@@ -367,7 +391,19 @@ class CameraController(private val context: Context, private val events: Events)
                 set(CaptureRequest.CONTROL_POST_RAW_SENSITIVITY_BOOST, 100)
             }
         }.build()
+        Log.i(TAG, "Exposing: $plan")
         val callback = object : CameraCaptureSession.CaptureCallback() {
+            override fun onCaptureCompleted(s: CameraCaptureSession, r: CaptureRequest, result: TotalCaptureResult) {
+                val time = result.get(CaptureResult.SENSOR_EXPOSURE_TIME) ?: plan.frameNs
+                val iso = result.get(CaptureResult.SENSOR_SENSITIVITY) ?: plan.iso
+                stack.post {
+                    if (started.actualFrameNs == null) Log.i(TAG, "Camera used $time ns, ISO $iso")
+                    started.actualFrameNs = time
+                    started.actualIso = iso
+                    endIfCovered(started)
+                }
+            }
+
             override fun onCaptureFailed(s: CameraCaptureSession, r: CaptureRequest, failure: CaptureFailure) {
                 if (!plan.stacked) stack.post { endJob(started, "The camera dropped that shot") }
             }
@@ -386,6 +422,7 @@ class CameraController(private val context: Context, private val events: Events)
             val current = job ?: return
             if (current.ended) return
             if (current.firstTimestamp < 0) current.firstTimestamp = image.timestamp
+            current.lastTimestamp = image.timestamp
             try {
                 current.stacker.add(image.plane(0), image.plane(1), image.plane(2))
             } catch (e: Exception) {
@@ -394,9 +431,15 @@ class CameraController(private val context: Context, private val events: Events)
             }
             val count = current.stacker.frames
             main.post { events.onFrames(count) }
-            val covered = current.plan.isCovered(image.timestamp - current.firstTimestamp)
-            if (covered || count >= ExposurePlan.MAX_FRAMES) endJob(current, "")
+            if (count >= ExposurePlan.MAX_FRAMES) endJob(current, "") else endIfCovered(current)
         }
+    }
+
+    /** The image and the camera's report on it come in either order, so both call this. */
+    private fun endIfCovered(current: LongJob) {
+        val actual = current.actualFrameNs ?: return
+        if (current.ended || current.stacker.frames == 0) return
+        if (current.plan.isCovered(current.lastTimestamp - current.firstTimestamp, actual)) endJob(current, "")
     }
 
     private fun Image.plane(i: Int) = planes[i].let { Plane(it.buffer, it.rowStride, it.pixelStride) }
@@ -421,14 +464,13 @@ class CameraController(private val context: Context, private val events: Events)
         main.post { events.onProcessing() }
         val plan = ending.plan
         val frames = stacker.frames
-        val seconds = if (plan.stacked) {
-            minOf(plan.totalNs, frames * max(plan.frameNs, plan.totalNs / plan.frames)) / 1e9
-        } else {
-            plan.frameNs / 1e9
-        }
+        val tookNs = ending.lastTimestamp - ending.firstTimestamp + (ending.actualFrameNs ?: plan.frameNs)
+        val seconds = tookNs / 1e9
+        val iso = ending.actualIso ?: plan.iso
         val size = ending.size
         val note = if (frames == 1) "1 frame" else "$frames frames, ${ending.blend.label.lowercase()}"
-        save("Saved: ${ShutterTimes.label((seconds * 1e9).toLong())}, ISO ${plan.iso}, $note") {
+        val short = if (!plan.stacked && tookNs < plan.totalNs * 0.9) " (the camera cut it short)" else ""
+        save("Saved: ${ShutterTimes.label(tookNs)}, ISO $iso, $note$short") {
             val nv21 = stacker.toNv21()
             stacker.close()
             val out = ByteArrayOutputStream(nv21.size / 4)
@@ -437,7 +479,7 @@ class CameraController(private val context: Context, private val events: Events)
             out.toByteArray() to mapOf(
                 ExifInterface.TAG_ORIENTATION to exifOrientation(ending.rotation).toString(),
                 ExifInterface.TAG_EXPOSURE_TIME to seconds.toString(),
-                ExifInterface.TAG_ISO_SPEED_RATINGS to plan.iso.toString(),
+                ExifInterface.TAG_ISO_SPEED_RATINGS to iso.toString(),
                 ExifInterface.TAG_MAKE to Build.MANUFACTURER,
                 ExifInterface.TAG_MODEL to Build.MODEL,
             )
@@ -486,6 +528,7 @@ class CameraController(private val context: Context, private val events: Events)
         previewSurface?.release()
         previewSurface = null
         lastDistance = null
+        lensLimits = null
         heldDistance = null
     }
 
