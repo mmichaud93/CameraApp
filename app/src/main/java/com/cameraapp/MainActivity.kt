@@ -1,0 +1,395 @@
+package com.cameraapp
+
+import android.Manifest
+import android.app.Activity
+import android.content.pm.PackageManager
+import android.graphics.SurfaceTexture
+import android.hardware.camera2.CameraAccessException
+import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
+import android.os.SystemClock
+import android.view.KeyEvent
+import android.view.OrientationEventListener
+import android.view.ScaleGestureDetector
+import android.view.TextureView
+import android.view.View
+import android.view.WindowInsets
+import android.view.WindowInsetsController
+import android.view.WindowManager
+import android.widget.SeekBar
+import com.cameraapp.databinding.ActivityMainBinding
+import java.util.Locale
+import kotlin.math.abs
+
+class MainActivity : Activity(), CameraController.Events {
+
+    private lateinit var ui: ActivityMainBinding
+    private lateinit var camera: CameraController
+    private lateinit var orientation: OrientationEventListener
+    private val prefs by lazy { getPreferences(MODE_PRIVATE) }
+    private val clock = Handler(Looper.getMainLooper())
+
+    private var lenses = emptyList<Lens>()
+    private var lensIndex = 0
+    private var mode = Mode.PHOTO
+    private var zoom = 1f
+    private var zoomLocked = false
+    private var stabilise = false
+    private var focus = Focus.AUTO
+    private var blend = Blend.SMOOTH
+    private var timerSeconds = 2
+    private var timeNs = 4_000_000_000L
+    private var manualIso: Int? = null
+    private var metered: Double? = null
+
+    private var resumed = false
+    private var opened = false
+    private var ready = false
+    private var phase = Phase.IDLE
+    private var deviceRotation = 0
+
+    private enum class Phase { IDLE, COUNTDOWN, EXPOSING, SAVING }
+
+    private val lens get() = lenses.getOrNull(lensIndex)
+    private val isoStops: List<Int?>
+        get() {
+            val limits = lens?.limits ?: return listOf(null)
+            val stops = generateSequence(50) { it * 2 }.takeWhile { it < limits.maxIso }.filter { it > limits.minIso }
+            return listOf(null, limits.minIso) + stops + limits.maxIso
+        }
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        ui = ActivityMainBinding.inflate(layoutInflater)
+        setContentView(ui.root)
+        window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        window.setDecorFitsSystemWindows(false)
+        window.insetsController?.apply {
+            hide(WindowInsets.Type.statusBars())
+            systemBarsBehavior = WindowInsetsController.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+        }
+        ui.root.setOnApplyWindowInsetsListener { view, insets ->
+            val safe = insets.getInsets(WindowInsets.Type.systemBars() or WindowInsets.Type.displayCutout())
+            view.setPadding(safe.left, safe.top, safe.right, safe.bottom)
+            WindowInsets.CONSUMED
+        }
+        camera = CameraController(applicationContext, this)
+        orientation = object : OrientationEventListener(this) {
+            override fun onOrientationChanged(degrees: Int) {
+                if (degrees != ORIENTATION_UNKNOWN) deviceRotation = (degrees + 45) / 90 * 90 % 360
+            }
+        }
+        load()
+        connectControls()
+        render()
+    }
+
+    private fun load() {
+        mode = if (prefs.getBoolean("long", false)) Mode.LONG else Mode.PHOTO
+        stabilise = prefs.getBoolean("stabilise", false)
+        blend = Blend.entries.getOrElse(prefs.getInt("blend", 0)) { Blend.SMOOTH }
+        timerSeconds = prefs.getInt("timer", 2)
+        timeNs = prefs.getLong("time", timeNs)
+        manualIso = prefs.getInt("iso", 0).takeIf { it > 0 }
+    }
+
+    private fun store() = prefs.edit()
+        .putBoolean("long", mode == Mode.LONG)
+        .putBoolean("stabilise", stabilise)
+        .putInt("blend", blend.ordinal)
+        .putInt("timer", timerSeconds)
+        .putLong("time", timeNs)
+        .putInt("iso", manualIso ?: 0)
+        .apply()
+
+    private fun connectControls() {
+        ui.preview.surfaceTextureListener = object : TextureView.SurfaceTextureListener {
+            override fun onSurfaceTextureAvailable(t: SurfaceTexture, w: Int, h: Int) = openCamera()
+            override fun onSurfaceTextureSizeChanged(t: SurfaceTexture, w: Int, h: Int) = Unit
+            override fun onSurfaceTextureUpdated(t: SurfaceTexture) = Unit
+            override fun onSurfaceTextureDestroyed(t: SurfaceTexture): Boolean {
+                closeCamera()
+                return true
+            }
+        }
+        val pinch = ScaleGestureDetector(this, object : ScaleGestureDetector.SimpleOnScaleGestureListener() {
+            override fun onScale(detector: ScaleGestureDetector): Boolean {
+                changeZoom(zoom * detector.scaleFactor)
+                return true
+            }
+        })
+        ui.preview.setOnTouchListener { view, event ->
+            if (event.action == android.view.MotionEvent.ACTION_UP) view.performClick()
+            pinch.onTouchEvent(event)
+        }
+
+        ui.zoomBar.max = ZoomScale.STEPS
+        ui.zoomBar.onSlide { step -> lens?.let { changeZoom(it.zoom.ratioAt(step)) } }
+        ui.zoomLock.setOnClickListener { zoomLocked = !zoomLocked; render() }
+        ui.stabiliser.setOnClickListener {
+            stabilise = !stabilise
+            camera.setStabilise(stabilise)
+            render()
+        }
+        ui.focus.setOnClickListener {
+            focus = Focus.entries[(focus.ordinal + 1) % Focus.entries.size]
+            camera.setFocus(focus)
+            render()
+        }
+        ui.lens.setOnClickListener {
+            lensIndex = (lensIndex + 1) % lenses.size
+            zoom = lens!!.zoom.clamp(1f)
+            focus = Focus.AUTO
+            zoomLocked = false
+            metered = null
+            closeCamera()
+            openCamera()
+        }
+        ui.timeBar.max = ShutterTimes.all.lastIndex
+        ui.timeBar.onSlide { timeNs = ShutterTimes.all[it]; render() }
+        ui.isoBar.onSlide { manualIso = isoStops.getOrNull(it); render() }
+        ui.blend.setOnClickListener { blend = Blend.entries[(blend.ordinal + 1) % Blend.entries.size]; render() }
+        ui.timer.setOnClickListener {
+            timerSeconds = when (timerSeconds) { 0 -> 2; 2 -> 10; else -> 0 }
+            render()
+        }
+        ui.modePhoto.setOnClickListener { changeMode(Mode.PHOTO) }
+        ui.modeLong.setOnClickListener { changeMode(Mode.LONG) }
+        ui.shutter.setOnClickListener { pressShutter() }
+    }
+
+    private fun SeekBar.onSlide(change: (Int) -> Unit) =
+        setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
+            override fun onProgressChanged(bar: SeekBar, value: Int, fromUser: Boolean) {
+                if (fromUser) change(value)
+            }
+            override fun onStartTrackingTouch(bar: SeekBar) = Unit
+            override fun onStopTrackingTouch(bar: SeekBar) = Unit
+        })
+
+    private fun changeZoom(value: Float) {
+        val current = lens ?: return
+        if (zoomLocked || phase != Phase.IDLE) return render()
+        zoom = current.zoom.clamp(value)
+        camera.setZoom(zoom)
+        render()
+    }
+
+    private fun changeMode(value: Mode) {
+        if (mode == value || phase != Phase.IDLE) return
+        if (value == Mode.LONG && lens?.limits == null) return say("This lens gives apps no control of the shutter")
+        mode = value
+        ready = false
+        camera.setMode(value)
+        render()
+    }
+
+    // Shutter
+
+    private fun pressShutter() {
+        when (phase) {
+            Phase.COUNTDOWN -> { clock.removeCallbacksAndMessages(null); finish("Cancelled") }
+            Phase.EXPOSING -> { ui.shutter.isEnabled = false; camera.stopLong() }
+            Phase.SAVING -> Unit
+            Phase.IDLE -> when {
+                !ready -> Unit
+                mode == Mode.PHOTO -> { phase = Phase.SAVING; camera.takePhoto(deviceRotation); render() }
+                else -> { phase = Phase.COUNTDOWN; countDown(timerSeconds); render() }
+            }
+        }
+    }
+
+    private fun countDown(left: Int) {
+        if (left > 0) {
+            say("$left")
+            clock.postDelayed({ countDown(left - 1) }, 1000)
+            return
+        }
+        val plan = plan() ?: return finish("This lens gives apps no control of the shutter")
+        phase = Phase.SAVING // Until the camera says the shutter is open.
+        say("Hold still")
+        camera.startLong(plan, blend, deviceRotation)
+    }
+
+    private fun plan() = lens?.limits?.let { ExposurePlan.create(timeNs, manualIso, metered, it, blend) }
+
+    override fun onKeyDown(keyCode: Int, event: KeyEvent): Boolean {
+        if (keyCode != KeyEvent.KEYCODE_VOLUME_DOWN && keyCode != KeyEvent.KEYCODE_VOLUME_UP) {
+            return super.onKeyDown(keyCode, event)
+        }
+        if (event.repeatCount == 0) pressShutter()
+        return true
+    }
+
+    // Camera events
+
+    override fun onPreview() {
+        ready = true
+        // A photo cut off by leaving the app never reports back.
+        if (phase == Phase.SAVING && mode == Mode.PHOTO) phase = Phase.IDLE
+        render()
+    }
+
+    override fun onMeter(metered: Double) {
+        if (phase == Phase.EXPOSING) return
+        this.metered = metered
+        renderPlan()
+    }
+
+    override fun onExposing(plan: ExposurePlan) {
+        if (!resumed) return
+        phase = Phase.EXPOSING
+        frames = 0
+        tick(plan, SystemClock.elapsedRealtime())
+        render()
+    }
+
+    private var frames = 0
+
+    private fun tick(plan: ExposurePlan, startedAt: Long) {
+        if (phase != Phase.EXPOSING) return
+        val passed = minOf((SystemClock.elapsedRealtime() - startedAt) / 1000.0, plan.totalNs / 1e9)
+        val count = if (plan.stacked) "  •  $frames frames" else ""
+        say(String.format(Locale.US, "%.1f of %s%s", passed, ShutterTimes.label(plan.totalNs), count))
+        clock.postDelayed({ tick(plan, startedAt) }, 100)
+    }
+
+    override fun onFrames(count: Int) { frames = count }
+
+    override fun onProcessing() { phase = Phase.SAVING; say("Saving"); render() }
+
+    override fun onDone(message: String) = finish(message)
+
+    override fun onCameraError(message: String) {
+        opened = false
+        ready = false
+        finish(message)
+    }
+
+    private fun finish(message: String) {
+        phase = Phase.IDLE
+        say(message)
+        clock.postDelayed({
+            if (phase == Phase.IDLE && ui.status.text == message) ui.status.visibility = View.GONE
+        }, 5000)
+        render()
+    }
+
+    private fun say(message: String) {
+        ui.status.text = message
+        ui.status.visibility = View.VISIBLE
+    }
+
+    // Lifecycle
+
+    override fun onResume() {
+        super.onResume()
+        resumed = true
+        orientation.enable()
+        if (checkSelfPermission(Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED) openCamera()
+        else if (!asked) { asked = true; requestPermissions(arrayOf(Manifest.permission.CAMERA), 1) }
+        else say("Allow the camera in Settings to use this app")
+    }
+
+    private var asked = false
+
+    override fun onPause() {
+        resumed = false
+        orientation.disable()
+        clock.removeCallbacksAndMessages(null)
+        if (phase == Phase.COUNTDOWN) phase = Phase.IDLE
+        closeCamera()
+        store()
+        super.onPause()
+    }
+
+    private fun openCamera() {
+        val texture = ui.preview.surfaceTexture ?: return
+        if (!resumed || opened) return
+        if (checkSelfPermission(Manifest.permission.CAMERA) != PackageManager.PERMISSION_GRANTED) return
+        try {
+            if (lenses.isEmpty()) lenses = camera.lenses()
+        } catch (e: CameraAccessException) {
+            return say("Camera error: ${e.message}")
+        }
+        val current = lens ?: return say("This phone has no camera this app can use")
+        if (current.limits == null) mode = Mode.PHOTO
+        zoom = current.zoom.clamp(zoom)
+        // The held distance is lost when the camera closes, so go back to auto.
+        if (focus == Focus.HOLD) focus = Focus.AUTO
+        opened = true
+        ui.status.visibility = View.GONE
+        camera.open(current, texture, mode, zoom, stabilise, focus)
+        render()
+    }
+
+    private fun closeCamera() {
+        if (!opened) return
+        opened = false
+        ready = false
+        camera.close()
+    }
+
+    // Drawing
+
+    private fun render() {
+        val idle = phase == Phase.IDLE
+        val long = mode == Mode.LONG
+        val current = lens
+        ui.zoomValue.text = String.format(Locale.US, "%.2fx", zoom)
+        ui.zoomBar.progress = current?.zoom?.stepFor(zoom) ?: 0
+        ui.zoomBar.isEnabled = idle && !zoomLocked
+        ui.zoomLock.mark(if (zoomLocked) "Zoom locked" else "Lock zoom", zoomLocked)
+        ui.stabiliser.mark(if (stabilise) "Lens steady: on" else "Lens steady: off", stabilise)
+        ui.stabiliser.isEnabled = idle && current?.hasStabiliser == true
+        ui.focus.mark(focus.label, focus != Focus.AUTO)
+        ui.focus.isEnabled = idle
+        ui.lens.mark(current?.label ?: "Lens", false)
+        ui.lens.isEnabled = idle && lenses.size > 1
+
+        ui.longPanel.visibility = if (long) View.VISIBLE else View.GONE
+        ui.timeBar.progress = ShutterTimes.all.indices.minBy { abs(ShutterTimes.all[it] - timeNs) }
+        ui.timeValue.text = ShutterTimes.label(timeNs)
+        val stops = isoStops
+        ui.isoBar.max = stops.lastIndex
+        ui.isoBar.progress = manualIso?.let { iso -> stops.indices.minBy { abs((stops[it] ?: 0) - iso) } } ?: 0
+        ui.isoValue.text = manualIso?.toString() ?: "Auto"
+        ui.blend.mark("Blend: ${blend.label}", false)
+        ui.timer.mark(if (timerSeconds == 0) "Timer: off" else "Timer: $timerSeconds s", timerSeconds > 0)
+        for (control in listOf(ui.timeBar, ui.isoBar, ui.blend, ui.timer)) control.isEnabled = idle
+
+        ui.modePhoto.mark(getString(R.string.photo), !long)
+        ui.modeLong.mark(getString(R.string.long_exposure), long)
+        ui.shutter.isActivated = phase == Phase.EXPOSING || phase == Phase.COUNTDOWN
+        ui.shutter.isEnabled = when (phase) {
+            Phase.IDLE -> ready
+            Phase.SAVING -> false
+            else -> true
+        }
+        renderPlan()
+    }
+
+    private fun renderPlan() {
+        if (mode != Mode.LONG) return
+        val plan = plan() ?: return
+        val how = if (plan.stacked) {
+            "About ${plan.frames} frames of ${ShutterTimes.label(plan.frameNs)}, ISO ${plan.iso}"
+        } else {
+            "One exposure of ${ShutterTimes.label(plan.frameNs)}, ISO ${plan.iso}"
+        }
+        val ev = plan.evOffset
+        val light = when {
+            ev == null -> "No light reading yet"
+            ev > 0.5 -> String.format(Locale.US, "%.1f stops too bright", ev)
+            ev < -0.5 -> String.format(Locale.US, "%.1f stops too dark", -ev)
+            else -> "Brightness matches the meter"
+        }
+        ui.planText.text = "$how\n$light"
+    }
+
+    private fun android.widget.Button.mark(label: String, on: Boolean) {
+        text = label
+        setTextColor(getColor(if (on) R.color.accent else android.R.color.white))
+    }
+}

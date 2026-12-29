@@ -1,0 +1,15 @@
+# CameraApp
+
+An Android camera for people who want control. Needs Android 11 or later.
+
+- **Zoom that holds.** The zoom stays where you set it. Video stabilisation and auto framing, which move the crop, are off. "Lock zoom" ignores stray pinches. "Lens steady" turns the lens's own stabiliser on for handheld shots.
+- **Long exposure.** Pick a time from 1/1000 s to 10 min, an ISO, a timer and a blend. When the time is past what the sensor allows, or the scene is too bright, the app takes many frames and merges them.
+  - *Smooth* averages: water, clouds, crowds.
+  - *Trails* keeps the brightest value: car lights, stars.
+  - *Add light* sums: dark scenes.
+
+Press the shutter again to stop early and keep what you have. The volume keys also press the shutter. Photos go to `DCIM/CameraApp`.
+
+## Build
+
+    ./gradlew testDebugUnitTest installDebug

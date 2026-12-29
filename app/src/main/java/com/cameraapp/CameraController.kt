@@ -1,0 +1,539 @@
+package com.cameraapp
+
+import android.annotation.SuppressLint
+import android.content.Context
+import android.graphics.ImageFormat
+import android.graphics.Rect
+import android.graphics.SurfaceTexture
+import android.graphics.YuvImage
+import android.hardware.camera2.CameraAccessException
+import android.hardware.camera2.CameraCaptureSession
+import android.hardware.camera2.CameraCharacteristics as Info
+import android.hardware.camera2.CameraDevice
+import android.hardware.camera2.CameraManager
+import android.hardware.camera2.CameraMetadata
+import android.hardware.camera2.CaptureFailure
+import android.hardware.camera2.CaptureRequest
+import android.hardware.camera2.CaptureResult
+import android.hardware.camera2.TotalCaptureResult
+import android.hardware.camera2.params.OutputConfiguration
+import android.hardware.camera2.params.SessionConfiguration
+import android.media.ExifInterface
+import android.media.Image
+import android.media.ImageReader
+import android.os.Build
+import android.os.Handler
+import android.os.HandlerThread
+import android.os.Looper
+import android.util.Log
+import android.util.Size
+import android.view.Surface
+import java.io.ByteArrayOutputStream
+import kotlin.math.abs
+import kotlin.math.max
+
+enum class Mode { PHOTO, LONG }
+
+enum class Focus(val label: String) { AUTO("Focus: auto"), HOLD("Focus: held"), FAR("Focus: far") }
+
+class Lens(
+    val id: String,
+    val label: String,
+    val facingFront: Boolean,
+    val zoom: ZoomScale,
+    val hasStabiliser: Boolean,
+    val limits: SensorLimits?,
+)
+
+/**
+ * Drives one camera through Camera2.
+ *
+ * The zoom ratio is written into every request, and every feature that moves the crop by itself
+ * (video stabilisation, auto framing) is off, so the picture stays where the user put it.
+ *
+ * Threads: [camera] owns the device and session; [stack] owns the image readers and merging.
+ * Events arrive on the main thread.
+ */
+class CameraController(private val context: Context, private val events: Events) {
+
+    interface Events {
+        fun onPreview()
+        fun onMeter(metered: Double)
+        fun onExposing(plan: ExposurePlan)
+        fun onFrames(count: Int)
+        fun onProcessing()
+
+        /** A capture ended. [message] says what happened. */
+        fun onDone(message: String)
+        fun onCameraError(message: String)
+    }
+
+    private class LongJob(val plan: ExposurePlan, val blend: Blend, val rotation: Int, val size: Size) {
+        val stacker = FrameStacker(size.width, size.height, blend)
+        var firstTimestamp = -1L
+        var ended = false
+    }
+
+    private val manager = context.getSystemService(CameraManager::class.java)
+    private val store = PhotoStore(context)
+    private val main = Handler(Looper.getMainLooper())
+    private val camera = Handler(HandlerThread("camera").apply { start() }.looper)
+    private val stack = Handler(HandlerThread("stack").apply { start() }.looper)
+
+    // Owned by the camera thread.
+    private var generation = 0
+    private var device: CameraDevice? = null
+    private var session: CameraCaptureSession? = null
+    private var previewSurface: Surface? = null
+    private var reader: ImageReader? = null
+    private var info: Info? = null
+    private var mode = Mode.PHOTO
+    private var zoom = 1f
+    private var stabilise = false
+    private var focus = Focus.AUTO
+    private var heldDistance: Float? = null
+    private var lastDistance: Float? = null
+    private var lastMeterEvent = 0L
+    private var exposing = false
+
+    // Owned by the stack thread.
+    private var job: LongJob? = null
+
+    fun lenses(): List<Lens> {
+        val counts = mutableMapOf<String, Int>()
+        return manager.cameraIdList.mapNotNull { id ->
+            val c = manager.getCameraCharacteristics(id)
+            val abilities = c.get(Info.REQUEST_AVAILABLE_CAPABILITIES) ?: intArrayOf()
+            if (CameraMetadata.REQUEST_AVAILABLE_CAPABILITIES_BACKWARD_COMPATIBLE !in abilities) return@mapNotNull null
+            val front = c.get(Info.LENS_FACING) == CameraMetadata.LENS_FACING_FRONT
+            val range = c.get(Info.CONTROL_ZOOM_RATIO_RANGE)
+            val side = if (front) "Front" else "Back"
+            val number = counts.merge(side, 1, Int::plus)!!
+            Lens(
+                id = id,
+                label = if (number == 1) side else "$side $number",
+                facingFront = front,
+                zoom = ZoomScale(range?.lower ?: 1f, range?.upper ?: 1f),
+                hasStabiliser = CameraMetadata.LENS_OPTICAL_STABILIZATION_MODE_ON in
+                    (c.get(Info.LENS_INFO_AVAILABLE_OPTICAL_STABILIZATION) ?: intArrayOf()),
+                limits = limits(c, abilities),
+            )
+        }.sortedBy { it.facingFront }
+    }
+
+    /** What the sensor allows, or null if the phone gives apps no manual control. */
+    private fun limits(c: Info, abilities: IntArray): SensorLimits? {
+        if (CameraMetadata.REQUEST_AVAILABLE_CAPABILITIES_MANUAL_SENSOR !in abilities) return null
+        val time = c.get(Info.SENSOR_INFO_EXPOSURE_TIME_RANGE) ?: return null
+        val iso = c.get(Info.SENSOR_INFO_SENSITIVITY_RANGE) ?: return null
+        val map = c.get(Info.SCALER_STREAM_CONFIGURATION_MAP) ?: return null
+        val frame = map.getOutputMinFrameDuration(ImageFormat.YUV_420_888, stackSize(c))
+        return SensorLimits(time.lower, time.upper, iso.lower, iso.upper, max(frame, 1_000_000L))
+    }
+
+    fun open(lens: Lens, texture: SurfaceTexture, mode: Mode, zoom: Float, stabilise: Boolean, focus: Focus) =
+        camera.post {
+            closeOnCameraThread()
+            this.mode = mode
+            this.zoom = zoom
+            this.stabilise = stabilise
+            this.focus = focus
+            val opening = generation
+            guard {
+                val c = manager.getCameraCharacteristics(lens.id)
+                info = c
+                val sizes = c.get(Info.SCALER_STREAM_CONFIGURATION_MAP)!!.getOutputSizes(SurfaceTexture::class.java)
+                val size = largest(sizes) { it.width <= 1920 && it.height <= 1440 }
+                texture.setDefaultBufferSize(size.width, size.height)
+                previewSurface = Surface(texture)
+                openDevice(lens.id, opening)
+            }
+        }
+
+    @SuppressLint("MissingPermission") // MainActivity asks before it opens the camera.
+    private fun openDevice(id: String, opening: Int) {
+        manager.openCamera(id, camera::post, object : CameraDevice.StateCallback() {
+            override fun onOpened(opened: CameraDevice) {
+                if (opening != generation) return opened.close()
+                device = opened
+                guard { startSession() }
+            }
+
+            override fun onDisconnected(lost: CameraDevice) {
+                lost.close()
+                if (opening == generation) fail("Another app took the camera")
+            }
+
+            override fun onError(broken: CameraDevice, error: Int) {
+                broken.close()
+                if (opening == generation) fail("Camera error $error")
+            }
+        })
+    }
+
+    fun setMode(value: Mode) = camera.post {
+        if (mode == value || exposing) return@post
+        mode = value
+        if (device != null) guard { startSession() }
+    }
+
+    fun setZoom(value: Float) = camera.post { zoom = value; refresh() }
+    fun setStabilise(value: Boolean) = camera.post { stabilise = value; refresh() }
+    fun setFocus(value: Focus) = camera.post {
+        focus = value
+        heldDistance = if (value == Focus.HOLD) lastDistance else null
+        refresh()
+    }
+
+    private fun refresh() {
+        if (session != null && !exposing) guard { startPreview() }
+    }
+
+    private fun startSession(smallStack: Boolean = false) {
+        val opened = device ?: return
+        val c = info ?: return
+        val preview = previewSurface ?: return
+        session?.close()
+        session = null
+        retireReader()
+        val map = c.get(Info.SCALER_STREAM_CONFIGURATION_MAP)!!
+        val newReader = if (mode == Mode.PHOTO) {
+            val size = largest(map.getOutputSizes(ImageFormat.JPEG)) { true }
+            ImageReader.newInstance(size.width, size.height, ImageFormat.JPEG, 2)
+                .apply { setOnImageAvailableListener(::onJpeg, stack) }
+        } else {
+            val size = if (smallStack) {
+                largest(map.getOutputSizes(ImageFormat.YUV_420_888)) { it.width <= 1920 && it.height <= 1440 }
+            } else {
+                stackSize(c)
+            }
+            ImageReader.newInstance(size.width, size.height, ImageFormat.YUV_420_888, 4)
+                .apply { setOnImageAvailableListener(::onYuv, stack) }
+        }
+        reader = newReader
+        val configuration = SessionConfiguration(
+            SessionConfiguration.SESSION_REGULAR,
+            listOf(OutputConfiguration(preview), OutputConfiguration(newReader.surface)),
+            camera::post,
+            object : CameraCaptureSession.StateCallback() {
+                override fun onConfigured(ready: CameraCaptureSession) {
+                    if (device !== opened || reader !== newReader) return ready.close()
+                    session = ready
+                    guard { startPreview() }
+                    main.post { events.onPreview() }
+                }
+
+                override fun onConfigureFailed(failed: CameraCaptureSession) {
+                    if (device !== opened || reader !== newReader) return
+                    // Some phones cannot run the preview beside full-size raw frames.
+                    if (mode == Mode.LONG && !smallStack) guard { startSession(smallStack = true) }
+                    else fail("This phone refused the camera set-up")
+                }
+            },
+        )
+        configuration.sessionParameters = previewRequest(opened).build()
+        opened.createCaptureSession(configuration)
+    }
+
+    private fun previewRequest(opened: CameraDevice) =
+        opened.createCaptureRequest(CameraDevice.TEMPLATE_PREVIEW).apply {
+            addTarget(previewSurface!!)
+            holdFrame()
+        }
+
+    /** The settings every request shares, so preview and photo show the same crop. */
+    private fun CaptureRequest.Builder.holdFrame() {
+        val c = info!!
+        set(CaptureRequest.CONTROL_MODE, CameraMetadata.CONTROL_MODE_AUTO)
+        set(CaptureRequest.CONTROL_AE_MODE, CameraMetadata.CONTROL_AE_MODE_ON)
+        set(CaptureRequest.CONTROL_ZOOM_RATIO, zoom)
+        set(CaptureRequest.CONTROL_VIDEO_STABILIZATION_MODE, CameraMetadata.CONTROL_VIDEO_STABILIZATION_MODE_OFF)
+        if (Build.VERSION.SDK_INT >= 34 && c.get(Info.CONTROL_AUTOFRAMING_AVAILABLE) == true) {
+            set(CaptureRequest.CONTROL_AUTOFRAMING, CameraMetadata.CONTROL_AUTOFRAMING_OFF)
+        }
+        val optical = c.get(Info.LENS_INFO_AVAILABLE_OPTICAL_STABILIZATION) ?: intArrayOf()
+        val wanted = if (stabilise) CameraMetadata.LENS_OPTICAL_STABILIZATION_MODE_ON
+        else CameraMetadata.LENS_OPTICAL_STABILIZATION_MODE_OFF
+        if (wanted in optical) set(CaptureRequest.LENS_OPTICAL_STABILIZATION_MODE, wanted)
+        when (focus) {
+            Focus.AUTO -> focusAuto()
+            Focus.HOLD -> heldDistance?.let { focusAt(it) } ?: focusAuto()
+            Focus.FAR -> focusAt(0f)
+        }
+    }
+
+    private fun afModes() = info!!.get(Info.CONTROL_AF_AVAILABLE_MODES) ?: intArrayOf()
+
+    private fun CaptureRequest.Builder.focusAuto() {
+        val continuous = CameraMetadata.CONTROL_AF_MODE_CONTINUOUS_PICTURE
+        if (continuous in afModes()) set(CaptureRequest.CONTROL_AF_MODE, continuous)
+    }
+
+    private fun CaptureRequest.Builder.focusAt(distance: Float) {
+        val moves = (info!!.get(Info.LENS_INFO_MINIMUM_FOCUS_DISTANCE) ?: 0f) > 0f
+        if (!moves || CameraMetadata.CONTROL_AF_MODE_OFF !in afModes()) return
+        set(CaptureRequest.CONTROL_AF_MODE, CameraMetadata.CONTROL_AF_MODE_OFF)
+        set(CaptureRequest.LENS_FOCUS_DISTANCE, distance)
+    }
+
+    private fun startPreview() {
+        val opened = device ?: return
+        session?.setRepeatingRequest(previewRequest(opened).build(), meter, camera)
+    }
+
+    private val meter = object : CameraCaptureSession.CaptureCallback() {
+        override fun onCaptureCompleted(s: CameraCaptureSession, r: CaptureRequest, result: TotalCaptureResult) {
+            result.get(CaptureResult.LENS_FOCUS_DISTANCE)?.let { lastDistance = it }
+            val now = System.nanoTime()
+            if (now - lastMeterEvent < 250_000_000L) return
+            val time = result.get(CaptureResult.SENSOR_EXPOSURE_TIME) ?: return
+            val iso = result.get(CaptureResult.SENSOR_SENSITIVITY) ?: return
+            val boost = (result.get(CaptureResult.CONTROL_POST_RAW_SENSITIVITY_BOOST) ?: 100) / 100.0
+            lastMeterEvent = now
+            main.post { events.onMeter(time.toDouble() * iso * boost) }
+        }
+    }
+
+    // Photo
+
+    fun takePhoto(deviceRotation: Int) = camera.post {
+        val opened = device
+        val live = session
+        if (opened == null || live == null || mode != Mode.PHOTO) return@post done("The camera is not ready")
+        guard {
+            val request = opened.createCaptureRequest(CameraDevice.TEMPLATE_STILL_CAPTURE).apply {
+                addTarget(reader!!.surface)
+                holdFrame()
+                set(CaptureRequest.JPEG_ORIENTATION, rotation(deviceRotation))
+                set(CaptureRequest.JPEG_QUALITY, 97.toByte())
+            }
+            live.capture(request.build(), object : CameraCaptureSession.CaptureCallback() {
+                override fun onCaptureFailed(s: CameraCaptureSession, r: CaptureRequest, failure: CaptureFailure) =
+                    done("The camera dropped that photo")
+            }, camera)
+        }
+    }
+
+    private fun onJpeg(source: ImageReader) {
+        val bytes = source.acquireNextImage()?.use { image ->
+            val data = image.planes[0].buffer
+            ByteArray(data.remaining()).also { data.get(it) }
+        } ?: return
+        save("Saved") { bytes to emptyMap() }
+    }
+
+    // Long exposure
+
+    fun startLong(plan: ExposurePlan, blend: Blend, deviceRotation: Int) = camera.post {
+        val opened = device
+        val live = session
+        val target = reader
+        if (opened == null || live == null || target == null || mode != Mode.LONG || exposing) {
+            return@post done("The camera is not ready")
+        }
+        exposing = true
+        val turn = rotation(deviceRotation)
+        stack.post {
+            val started = try {
+                LongJob(plan, blend, turn, Size(target.width, target.height))
+            } catch (e: OutOfMemoryError) {
+                Log.e(TAG, "No room to merge frames", e)
+                camera.post { exposing = false }
+                return@post done("Not enough memory for this shot")
+            }
+            job = started
+            camera.post {
+                if (session !== live) return@post // Closed meanwhile; close() ends the job.
+                guard { expose(opened, live, target, started) }
+            }
+        }
+    }
+
+    private fun expose(opened: CameraDevice, live: CameraCaptureSession, target: ImageReader, started: LongJob) {
+        val plan = started.plan
+        val template = if (plan.stacked) CameraDevice.TEMPLATE_PREVIEW else CameraDevice.TEMPLATE_STILL_CAPTURE
+        val request = opened.createCaptureRequest(template).apply {
+            addTarget(target.surface)
+            if (plan.stacked) addTarget(previewSurface!!)
+            holdFrame()
+            // Focus and colour must not shift while the shutter is open.
+            if (focus == Focus.AUTO) lastDistance?.let { focusAt(it) }
+            set(CaptureRequest.CONTROL_AWB_LOCK, true)
+            set(CaptureRequest.CONTROL_AE_MODE, CameraMetadata.CONTROL_AE_MODE_OFF)
+            set(CaptureRequest.SENSOR_EXPOSURE_TIME, plan.frameNs)
+            set(CaptureRequest.SENSOR_SENSITIVITY, plan.iso)
+            set(CaptureRequest.SENSOR_FRAME_DURATION, plan.frameNs)
+            if (info!!.get(Info.CONTROL_POST_RAW_SENSITIVITY_BOOST_RANGE) != null) {
+                set(CaptureRequest.CONTROL_POST_RAW_SENSITIVITY_BOOST, 100)
+            }
+        }.build()
+        val callback = object : CameraCaptureSession.CaptureCallback() {
+            override fun onCaptureFailed(s: CameraCaptureSession, r: CaptureRequest, failure: CaptureFailure) {
+                if (!plan.stacked) stack.post { endJob(started, "The camera dropped that shot") }
+            }
+        }
+        live.stopRepeating()
+        if (plan.stacked) live.setRepeatingRequest(request, callback, camera)
+        else live.capture(request, callback, camera)
+        main.post { events.onExposing(plan) }
+    }
+
+    /** Ends the shot early and keeps the frames gathered so far. */
+    fun stopLong() = stack.post { job?.let { endJob(it, "Stopped before the first frame was done") } }
+
+    private fun onYuv(source: ImageReader) {
+        source.acquireNextImage()?.use { image ->
+            val current = job ?: return
+            if (current.ended) return
+            if (current.firstTimestamp < 0) current.firstTimestamp = image.timestamp
+            try {
+                current.stacker.add(image.plane(0), image.plane(1), image.plane(2))
+            } catch (e: Exception) {
+                Log.e(TAG, "Merge failed", e)
+                return endJob(current, "Could not merge the frames")
+            }
+            val count = current.stacker.frames
+            main.post { events.onFrames(count) }
+            val covered = current.plan.isCovered(image.timestamp - current.firstTimestamp)
+            if (covered || count >= ExposurePlan.MAX_FRAMES) endJob(current, "")
+        }
+    }
+
+    private fun Image.plane(i: Int) = planes[i].let { Plane(it.buffer, it.rowStride, it.pixelStride) }
+
+    private fun endJob(ending: LongJob, emptyMessage: String) {
+        if (ending.ended) return
+        ending.ended = true
+        job = null
+        camera.post {
+            exposing = false
+            if (session != null) guard {
+                session?.stopRepeating()
+                session?.abortCaptures()
+                startPreview()
+            }
+        }
+        val stacker = ending.stacker
+        if (stacker.frames == 0) {
+            stacker.close()
+            return done(emptyMessage)
+        }
+        main.post { events.onProcessing() }
+        val plan = ending.plan
+        val frames = stacker.frames
+        val seconds = if (plan.stacked) {
+            minOf(plan.totalNs, frames * max(plan.frameNs, plan.totalNs / plan.frames)) / 1e9
+        } else {
+            plan.frameNs / 1e9
+        }
+        val size = ending.size
+        val note = if (frames == 1) "1 frame" else "$frames frames, ${ending.blend.label.lowercase()}"
+        save("Saved: ${ShutterTimes.label((seconds * 1e9).toLong())}, ISO ${plan.iso}, $note") {
+            val nv21 = stacker.toNv21()
+            stacker.close()
+            val out = ByteArrayOutputStream(nv21.size / 4)
+            YuvImage(nv21, ImageFormat.NV21, size.width, size.height, null)
+                .compressToJpeg(Rect(0, 0, size.width, size.height), 97, out)
+            out.toByteArray() to mapOf(
+                ExifInterface.TAG_ORIENTATION to exifOrientation(ending.rotation).toString(),
+                ExifInterface.TAG_EXPOSURE_TIME to seconds.toString(),
+                ExifInterface.TAG_ISO_SPEED_RATINGS to plan.iso.toString(),
+                ExifInterface.TAG_MAKE to Build.MANUFACTURER,
+                ExifInterface.TAG_MODEL to Build.MODEL,
+            )
+        }
+    }
+
+    // Shared
+
+    private fun save(message: String, make: () -> Pair<ByteArray, Map<String, String>>) {
+        try {
+            val (jpeg, exif) = make()
+            store.save(jpeg, exif)
+            done(message)
+        } catch (e: Exception) {
+            Log.e(TAG, "Save failed", e)
+            done("Could not save: ${e.message}")
+        } catch (e: OutOfMemoryError) {
+            Log.e(TAG, "Save failed", e)
+            done("Not enough memory to save this shot")
+        }
+    }
+
+    private fun rotation(deviceRotation: Int): Int {
+        val sensor = info!!.get(Info.SENSOR_ORIENTATION) ?: 90
+        val front = info!!.get(Info.LENS_FACING) == CameraMetadata.LENS_FACING_FRONT
+        return (sensor + (if (front) -deviceRotation else deviceRotation) + 360) % 360
+    }
+
+    private fun exifOrientation(degrees: Int) = when (degrees) {
+        90 -> ExifInterface.ORIENTATION_ROTATE_90
+        180 -> ExifInterface.ORIENTATION_ROTATE_180
+        270 -> ExifInterface.ORIENTATION_ROTATE_270
+        else -> ExifInterface.ORIENTATION_NORMAL
+    }
+
+    fun close() = camera.post { closeOnCameraThread() }
+
+    private fun closeOnCameraThread() {
+        generation++
+        session = null
+        device?.close()
+        device = null
+        exposing = false
+        stack.post { job?.let { endJob(it, "Stopped: the app left the screen") } }
+        retireReader()
+        previewSurface?.release()
+        previewSurface = null
+        lastDistance = null
+        heldDistance = null
+    }
+
+    /** Closes the reader on its own thread: closing it mid-merge would free memory in use. */
+    private fun retireReader() {
+        val old = reader ?: return
+        reader = null
+        stack.post { old.close() }
+    }
+
+    private fun done(message: String) {
+        main.post { events.onDone(message) }
+    }
+
+    private fun fail(message: String) {
+        closeOnCameraThread()
+        main.post { events.onCameraError(message) }
+    }
+
+    /** Camera calls throw if the device vanishes; report that instead of crashing. */
+    private inline fun guard(work: () -> Unit) {
+        try {
+            work()
+        } catch (e: CameraAccessException) {
+            Log.e(TAG, "Camera call failed", e)
+            fail("Camera error: ${e.message}")
+        } catch (e: IllegalStateException) {
+            Log.e(TAG, "Camera call failed", e)
+            fail("The camera closed")
+        } catch (e: IllegalArgumentException) {
+            Log.e(TAG, "Camera call failed", e)
+            fail("The camera refused a setting")
+        }
+    }
+
+    private companion object {
+        const val TAG = "CameraApp"
+
+        fun stackSize(c: Info): Size =
+            largest(c.get(Info.SCALER_STREAM_CONFIGURATION_MAP)!!.getOutputSizes(ImageFormat.YUV_420_888)) {
+                it.width.toLong() * it.height <= 16_500_000 // Room for the sums in memory.
+            }
+
+        /** The largest 4:3 size that passes [fits]; any shape if none is 4:3. */
+        fun largest(sizes: Array<Size>, fits: (Size) -> Boolean): Size {
+            val usable = sizes.filter(fits).ifEmpty { sizes.toList() }
+            val shaped = usable.filter { abs(it.width * 3 - it.height * 4) <= it.height / 10 }
+            return shaped.ifEmpty { usable }.maxBy { it.width.toLong() * it.height }
+        }
+    }
+}

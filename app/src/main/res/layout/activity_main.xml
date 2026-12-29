@@ -1,0 +1,123 @@
+<?xml version="1.0" encoding="utf-8"?>
+<FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:id="@+id/root"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:background="@android:color/black">
+
+    <com.cameraapp.PreviewView
+        android:id="@+id/preview"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_gravity="top|center_horizontal" />
+
+    <TextView
+        android:id="@+id/status"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:background="@color/panel"
+        android:gravity="center"
+        android:padding="8dp"
+        android:textColor="@android:color/white"
+        android:textSize="15sp"
+        android:visibility="gone" />
+
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_gravity="bottom"
+        android:background="@color/panel"
+        android:orientation="vertical"
+        android:paddingStart="12dp"
+        android:paddingEnd="12dp"
+        android:paddingBottom="8dp">
+
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="44dp"
+            android:gravity="center_vertical">
+            <TextView style="@style/RowLabel" android:text="@string/zoom" />
+            <SeekBar
+                android:id="@+id/zoomBar"
+                android:layout_width="0dp"
+                android:layout_height="match_parent"
+                android:layout_weight="1"
+                android:contentDescription="@string/zoom" />
+            <TextView android:id="@+id/zoomValue" style="@style/RowValue" />
+        </LinearLayout>
+
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="44dp">
+            <Button android:id="@+id/zoomLock" style="@style/Chip" />
+            <Button android:id="@+id/stabiliser" style="@style/Chip" />
+            <Button android:id="@+id/focus" style="@style/Chip" />
+            <Button android:id="@+id/lens" style="@style/Chip" />
+        </LinearLayout>
+
+        <LinearLayout
+            android:id="@+id/longPanel"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:orientation="vertical">
+
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="40dp"
+                android:gravity="center_vertical">
+                <TextView style="@style/RowLabel" android:text="@string/time" />
+                <SeekBar
+                    android:id="@+id/timeBar"
+                    android:layout_width="0dp"
+                    android:layout_height="match_parent"
+                    android:layout_weight="1"
+                    android:contentDescription="@string/time" />
+                <TextView android:id="@+id/timeValue" style="@style/RowValue" />
+            </LinearLayout>
+
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="40dp"
+                android:gravity="center_vertical">
+                <TextView style="@style/RowLabel" android:text="@string/iso" />
+                <SeekBar
+                    android:id="@+id/isoBar"
+                    android:layout_width="0dp"
+                    android:layout_height="match_parent"
+                    android:layout_weight="1"
+                    android:contentDescription="@string/iso" />
+                <TextView android:id="@+id/isoValue" style="@style/RowValue" />
+            </LinearLayout>
+
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="44dp">
+                <Button android:id="@+id/blend" style="@style/Chip" />
+                <Button android:id="@+id/timer" style="@style/Chip" />
+            </LinearLayout>
+
+            <TextView
+                android:id="@+id/planText"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:gravity="center"
+                android:minLines="2"
+                android:textColor="#B3FFFFFF"
+                android:textSize="12sp" />
+        </LinearLayout>
+
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="80dp"
+            android:gravity="center_vertical">
+            <Button android:id="@+id/modePhoto" style="@style/Chip" android:text="@string/photo" />
+            <ImageButton
+                android:id="@+id/shutter"
+                android:layout_width="72dp"
+                android:layout_height="72dp"
+                android:background="@drawable/shutter_button"
+                android:contentDescription="@string/shutter" />
+            <Button android:id="@+id/modeLong" style="@style/Chip" android:text="@string/long_exposure" />
+        </LinearLayout>
+    </LinearLayout>
+</FrameLayout>

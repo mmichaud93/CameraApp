@@ -1,0 +1,9 @@
+<resources>
+    <string name="app_name">CameraApp</string>
+    <string name="shutter">Shutter</string>
+    <string name="time">Time</string>
+    <string name="iso">ISO</string>
+    <string name="photo">Photo</string>
+    <string name="long_exposure">Long exposure</string>
+    <string name="zoom">Zoom</string>
+</resources>
