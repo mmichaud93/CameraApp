@@ -22,11 +22,14 @@
         android:textSize="15sp"
         android:visibility="gone" />
 
+    <!-- MainActivity moves this beside the preview in landscape. -->
     <LinearLayout
+        android:id="@+id/panel"
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
         android:layout_gravity="bottom"
         android:background="@color/panel"
+        android:gravity="center_vertical"
         android:orientation="vertical"
         android:paddingStart="12dp"
         android:paddingEnd="12dp"

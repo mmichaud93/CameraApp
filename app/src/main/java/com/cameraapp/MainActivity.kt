@@ -2,21 +2,27 @@ package com.cameraapp
 
 import android.Manifest
 import android.app.Activity
+import android.content.pm.ActivityInfo
 import android.content.pm.PackageManager
+import android.content.res.Configuration
 import android.graphics.SurfaceTexture
 import android.hardware.camera2.CameraAccessException
+import android.hardware.display.DisplayManager
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
+import android.view.Gravity
 import android.view.KeyEvent
 import android.view.OrientationEventListener
 import android.view.ScaleGestureDetector
 import android.view.TextureView
 import android.view.View
+import android.view.ViewGroup
 import android.view.WindowInsets
 import android.view.WindowInsetsController
 import android.view.WindowManager
+import android.widget.FrameLayout
 import android.widget.SeekBar
 import com.cameraapp.databinding.ActivityMainBinding
 import java.util.Locale
@@ -81,9 +87,54 @@ class MainActivity : Activity(), CameraController.Events {
                 if (degrees != ORIENTATION_UNKNOWN) deviceRotation = (degrees + 45) / 90 * 90 % 360
             }
         }
+        // Turning from one landscape side to the other changes no size, so only this reports it.
+        getSystemService(DisplayManager::class.java).registerDisplayListener(turned, clock)
+        ui.root.addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ -> ui.root.post(::arrange) }
         load()
         connectControls()
         render()
+    }
+
+    private val turned = object : DisplayManager.DisplayListener {
+        override fun onDisplayChanged(id: Int) = arrange()
+        override fun onDisplayAdded(id: Int) = Unit
+        override fun onDisplayRemoved(id: Int) = Unit
+    }
+
+    override fun onDestroy() {
+        getSystemService(DisplayManager::class.java).unregisterDisplayListener(turned)
+        super.onDestroy()
+    }
+
+    override fun onConfigurationChanged(newConfig: Configuration) {
+        super.onConfigurationChanged(newConfig)
+        arrange()
+    }
+
+    /** Upright, the controls sit under the preview; on its side, they sit to the right of it. */
+    private fun arrange() {
+        val sideways = resources.configuration.orientation == Configuration.ORIENTATION_LANDSCAPE
+        val match = ViewGroup.LayoutParams.MATCH_PARENT
+        val wrap = ViewGroup.LayoutParams.WRAP_CONTENT
+        if (sideways) {
+            val room = ui.root.width - ui.root.paddingLeft - ui.root.paddingRight - ui.preview.width
+            val least = (300 * resources.displayMetrics.density).toInt()
+            ui.preview.place(match, match, Gravity.START or Gravity.CENTER_VERTICAL)
+            ui.panel.place(maxOf(room, least), match, Gravity.END)
+            ui.status.place(maxOf(ui.preview.width, least), wrap, Gravity.TOP or Gravity.START)
+        } else {
+            ui.preview.place(match, wrap, Gravity.TOP or Gravity.CENTER_HORIZONTAL)
+            ui.panel.place(match, wrap, Gravity.BOTTOM)
+            ui.status.place(match, wrap, Gravity.TOP)
+        }
+        @Suppress("DEPRECATION")
+        ui.preview.turn(windowManager.defaultDisplay.rotation)
+    }
+
+    private fun View.place(width: Int, height: Int, gravity: Int) {
+        val now = layoutParams as FrameLayout.LayoutParams
+        if (now.width == width && now.height == height && now.gravity == gravity) return
+        layoutParams = FrameLayout.LayoutParams(width, height, gravity)
     }
 
     private fun load() {
@@ -107,7 +158,9 @@ class MainActivity : Activity(), CameraController.Events {
     private fun connectControls() {
         ui.preview.surfaceTextureListener = object : TextureView.SurfaceTextureListener {
             override fun onSurfaceTextureAvailable(t: SurfaceTexture, w: Int, h: Int) = openCamera()
-            override fun onSurfaceTextureSizeChanged(t: SurfaceTexture, w: Int, h: Int) = Unit
+            override fun onSurfaceTextureSizeChanged(t: SurfaceTexture, w: Int, h: Int) {
+                camera.previewSize?.let { t.setDefaultBufferSize(it.width, it.height) }
+            }
             override fun onSurfaceTextureUpdated(t: SurfaceTexture) = Unit
             override fun onSurfaceTextureDestroyed(t: SurfaceTexture): Boolean {
                 closeCamera()
@@ -338,6 +391,9 @@ class MainActivity : Activity(), CameraController.Events {
 
     private fun render() {
         val idle = phase == Phase.IDLE
+        // Do not turn the screen mid-shot.
+        requestedOrientation = if (idle) ActivityInfo.SCREEN_ORIENTATION_SENSOR
+        else ActivityInfo.SCREEN_ORIENTATION_LOCKED
         val long = mode == Mode.LONG
         val current = lens
         ui.zoomValue.text = String.format(Locale.US, "%.2fx", zoom)

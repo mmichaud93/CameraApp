@@ -106,6 +106,10 @@ class CameraController(private val context: Context, private val events: Events)
     // Owned by the stack thread.
     private var job: LongJob? = null
 
+    /** The buffer size the preview runs at. TextureView overwrites it whenever its own size changes. */
+    @Volatile var previewSize: Size? = null
+        private set
+
     fun lenses(): List<Lens> {
         val counts = mutableMapOf<String, Int>()
         return manager.cameraIdList.mapNotNull { id ->
@@ -166,6 +170,7 @@ class CameraController(private val context: Context, private val events: Events)
                 info = c
                 val sizes = c.get(Info.SCALER_STREAM_CONFIGURATION_MAP)!!.getOutputSizes(SurfaceTexture::class.java)
                 val size = largest(sizes) { it.width <= 1920 && it.height <= 1440 }
+                previewSize = size
                 texture.setDefaultBufferSize(size.width, size.height)
                 previewSurface = Surface(texture)
                 openDevice(lens.id, opening)
