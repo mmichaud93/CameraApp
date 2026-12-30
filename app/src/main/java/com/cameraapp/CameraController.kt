@@ -3,9 +3,7 @@ package com.cameraapp
 import android.annotation.SuppressLint
 import android.content.Context
 import android.graphics.ImageFormat
-import android.graphics.Rect
 import android.graphics.SurfaceTexture
-import android.graphics.YuvImage
 import android.hardware.camera2.CameraAccessException
 import android.hardware.camera2.CameraCaptureSession
 import android.hardware.camera2.CameraCharacteristics as Info
@@ -25,15 +23,15 @@ import android.os.Build
 import android.os.Handler
 import android.os.HandlerThread
 import android.os.Looper
+import android.os.SystemClock
 import android.util.Log
 import android.util.Size
 import android.view.Surface
-import java.io.ByteArrayOutputStream
 import java.util.Locale
 import kotlin.math.abs
 import kotlin.math.max
 
-enum class Mode { PHOTO, LONG }
+enum class Mode { PHOTO, LONG, LAPSE }
 
 enum class Focus(val label: String) { AUTO("Focus: auto"), HOLD("Focus: held"), FAR("Focus: far") }
 
@@ -61,7 +59,8 @@ class CameraController(private val context: Context, private val events: Events)
         fun onPreview()
         /** A light reading, with the limits of the lens in use: a zoom camera may switch lenses. */
         fun onMeter(metered: Double, limits: SensorLimits?)
-        fun onExposing(totalNs: Long)
+        /** The shutter opened, for [totalNs], or until stopped if that is null. */
+        fun onExposing(totalNs: Long?)
         fun onFrames(count: Int)
         fun onProcessing()
 
@@ -71,12 +70,13 @@ class CameraController(private val context: Context, private val events: Events)
     }
 
     private class LongJob(
-        val plan: ExposurePlan, val blend: Blend, val clip: Clip?, val rotation: Int, val size: Size, store: PhotoStore,
+        val plan: ExposurePlan, val blend: Blend, val clip: Clip?, val lapse: Lapse?, val tilt: TiltShift?,
+        val rotation: Int, val size: Size, store: PhotoStore,
     ) {
         val stacker = FrameStacker(size.width, size.height, blend)
         val clock = clip?.let(::ClipClock)
         val video = clip?.let { VideoWriter(store, size.width, size.height, rotation) }
-        val totalNs = clip?.totalNs ?: plan.totalNs
+        val totalNs = if (lapse != null) lapse.totalNs else clip?.totalNs ?: plan.totalNs
 
         /** One exposure needs one request; anything else keeps the camera running. */
         val repeats = plan.stacked || clip != null
@@ -86,7 +86,7 @@ class CameraController(private val context: Context, private val events: Events)
         /** What the camera says it did, which can differ from what we asked for. */
         var actualFrameNs: Long? = null
         var actualIso: Int? = null
-        var ended = false
+        @Volatile var ended = false
         var videoError: String? = null
     }
 
@@ -112,6 +112,9 @@ class CameraController(private val context: Context, private val events: Events)
     private var lastDistance: Float? = null
     private var lastMeterEvent = 0L
     private var exposing = false
+
+    /** The effect for the photo under way; set before the shot, read when it arrives. */
+    @Volatile private var photoTilt: TiltShift? = null
     private var lensLimits: Pair<String, SensorLimits?>? = null
 
     // Owned by the stack thread.
@@ -268,7 +271,7 @@ class CameraController(private val context: Context, private val events: Events)
                 override fun onConfigureFailed(failed: CameraCaptureSession) {
                     if (device !== opened || reader !== newReader) return
                     // Some phones cannot run the preview beside full-size raw frames.
-                    if (mode == Mode.LONG && !smallStack) guard { startSession(fallback = true) }
+                    if (mode != Mode.PHOTO && !smallStack) guard { startSession(fallback = true) }
                     else fail("This phone refused the camera set-up")
                 }
             },
@@ -339,10 +342,11 @@ class CameraController(private val context: Context, private val events: Events)
 
     // Photo
 
-    fun takePhoto(deviceRotation: Int) = camera.post {
+    fun takePhoto(tilt: TiltShift?, deviceRotation: Int) = camera.post {
         val opened = device
         val live = session
         if (opened == null || live == null || mode != Mode.PHOTO) return@post done("The camera is not ready")
+        photoTilt = tilt
         guard {
             val request = opened.createCaptureRequest(CameraDevice.TEMPLATE_STILL_CAPTURE).apply {
                 addTarget(reader!!.surface)
@@ -362,23 +366,36 @@ class CameraController(private val context: Context, private val events: Events)
             val data = image.planes[0].buffer
             ByteArray(data.remaining()).also { data.get(it) }
         } ?: return
-        save("Saved") { bytes to emptyMap() }
+        val tilt = photoTilt
+        save("Saved") { if (tilt == null) bytes to emptyMap() else JpegEditor.tilt(bytes, tilt) }
     }
 
     // Long exposure
 
-    fun startLong(plan: ExposurePlan, blend: Blend, clip: Clip?, deviceRotation: Int) = camera.post {
+    fun startLong(plan: ExposurePlan, blend: Blend, clip: Clip?, tilt: TiltShift?, deviceRotation: Int) =
+        start(Mode.LONG, plan, blend, clip, null, tilt, deviceRotation)
+
+    /** Takes a normal, metered shot at each interval and makes a video of them. */
+    fun startLapse(lapse: Lapse, tilt: TiltShift?, deviceRotation: Int) {
+        // The camera picks each exposure; the plan only carries the spacing.
+        val plan = ExposurePlan(lapse.everyNs, 0, 0, 1, null, lapse.everyNs)
+        start(Mode.LAPSE, plan, Blend.SMOOTH, lapse.clip, lapse, tilt, deviceRotation)
+    }
+
+    private fun start(
+        wanted: Mode, plan: ExposurePlan, blend: Blend, clip: Clip?, lapse: Lapse?, tilt: TiltShift?, deviceRotation: Int,
+    ) = camera.post {
         val opened = device
         val live = session
         val target = reader
-        if (opened == null || live == null || target == null || mode != Mode.LONG || exposing) {
+        if (opened == null || live == null || target == null || mode != wanted || exposing) {
             return@post done("The camera is not ready")
         }
         exposing = true
         val turn = rotation(deviceRotation)
         stack.post {
             val started = try {
-                LongJob(plan, blend, clip, turn, Size(target.width, target.height), store)
+                LongJob(plan, blend, clip, lapse, tilt, turn, Size(target.width, target.height), store)
             } catch (e: OutOfMemoryError) {
                 Log.e(TAG, "No room to merge frames", e)
                 camera.post { exposing = false }
@@ -391,9 +408,38 @@ class CameraController(private val context: Context, private val events: Events)
             job = started
             camera.post {
                 if (session !== live) return@post // Closed meanwhile; close() ends the job.
-                guard { expose(opened, live, target, started) }
+                guard {
+                    if (lapse == null) expose(opened, live, target, started)
+                    else beginLapse(opened, live, target, started, lapse)
+                }
             }
         }
+    }
+
+    private fun beginLapse(
+        opened: CameraDevice, live: CameraCaptureSession, target: ImageReader, started: LongJob, lapse: Lapse,
+    ) {
+        fun request(shoot: Boolean) = previewRequest(opened).apply {
+            if (shoot) addTarget(target.surface)
+            // Brightness may follow the day, but focus and colour would flicker.
+            if (focus == Focus.AUTO) lastDistance?.let { focusAt(it) }
+            set(CaptureRequest.CONTROL_AWB_LOCK, true)
+            set(CaptureRequest.CONTROL_ENABLE_ZSL, false)
+        }.build()
+        Log.i(TAG, "Time-lapse: $lapse ${started.size}")
+        live.setRepeatingRequest(request(false), null, camera)
+        val shot = request(true)
+        val startedAt = SystemClock.uptimeMillis()
+        val everyMs = lapse.everyNs / 1_000_000
+        fun shoot() {
+            if (started.ended || session !== live) return
+            guard { live.capture(shot, null, camera) }
+            // Count from the start, so the spacing does not drift.
+            val next = (SystemClock.uptimeMillis() - startedAt) / everyMs + 1
+            camera.postAtTime(::shoot, startedAt + next * everyMs)
+        }
+        shoot()
+        main.post { events.onExposing(lapse.totalNs) }
     }
 
     private fun expose(opened: CameraDevice, live: CameraCaptureSession, target: ImageReader, started: LongJob) {
@@ -465,7 +511,9 @@ class CameraController(private val context: Context, private val events: Events)
         val span = max(current.actualFrameNs ?: current.plan.frameNs, current.plan.intervalNs)
         if (clock.onFrame(current.lastTimestamp - current.firstTimestamp, span)) {
             try {
-                video.add(current.stacker.toNv21())
+                val picture = current.stacker.toNv21()
+                current.tilt?.apply(picture, current.size.width, current.size.height, current.rotation)
+                video.add(picture)
             } catch (e: Exception) {
                 Log.e(TAG, "Encoding failed", e)
                 current.videoError = "Could not write the video: ${e.message}"
@@ -536,10 +584,8 @@ class CameraController(private val context: Context, private val events: Events)
         save("Saved: ${ShutterTimes.label(tookNs)}, ISO $iso, $note$short") {
             val nv21 = stacker.toNv21()
             stacker.close()
-            val out = ByteArrayOutputStream(nv21.size / 4)
-            YuvImage(nv21, ImageFormat.NV21, size.width, size.height, null)
-                .compressToJpeg(Rect(0, 0, size.width, size.height), 97, out)
-            out.toByteArray() to mapOf(
+            ending.tilt?.apply(nv21, size.width, size.height, ending.rotation)
+            JpegEditor.encode(nv21, size.width, size.height) to mapOf(
                 ExifInterface.TAG_ORIENTATION to exifOrientation(ending.rotation).toString(),
                 ExifInterface.TAG_EXPOSURE_TIME to seconds.toString(),
                 ExifInterface.TAG_ISO_SPEED_RATINGS to iso.toString(),

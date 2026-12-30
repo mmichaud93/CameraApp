@@ -13,12 +13,12 @@ object ShutterTimes {
     const val LONGEST = 3600 * SECOND
 
     /** Reads the minute and second boxes; null if they hold no time. An empty box counts as zero. */
-    fun parse(minutes: String, seconds: String): Long? {
+    fun parse(minutes: String, seconds: String, longest: Long = LONGEST): Long? {
         val min = if (minutes.isBlank()) 0.0 else minutes.toDoubleOrNull() ?: return null
         val sec = if (seconds.isBlank()) 0.0 else seconds.replace(',', '.').toDoubleOrNull() ?: return null
         val total = min * 60 + sec
         if (total <= 0) return null
-        return (total * SECOND).roundToLong().coerceIn(SHORTEST, LONGEST)
+        return (total * SECOND).roundToLong().coerceIn(SHORTEST, longest)
     }
 
     fun minutesPart(ns: Long) = (ns / (60 * SECOND)).toString()

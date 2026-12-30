@@ -9,6 +9,9 @@
     <string name="photo">Photo</string>
     <string name="long_exposure">Long exposure</string>
     <string name="zoom">Zoom</string>
+    <string name="time_lapse">Time-lapse</string>
+    <string name="every">Every</string>
+    <string name="for_time">For</string>
     <string name="gallery">Gallery</string>
     <string name="back">Back</string>
     <string name="back_to_camera">Back to camera</string>

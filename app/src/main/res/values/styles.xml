@@ -23,6 +23,13 @@
         <item name="android:textSize">13sp</item>
     </style>
 
+    <!-- Two lines are fine here: the row is tall. -->
+    <style name="ModeButton" parent="Chip">
+        <item name="android:maxLines">2</item>
+        <item name="android:autoSizeTextType">none</item>
+        <item name="android:textSize">12sp</item>
+    </style>
+
     <style name="BarButton" parent="Chip">
         <item name="android:layout_width">wrap_content</item>
         <item name="android:layout_height">48dp</item>

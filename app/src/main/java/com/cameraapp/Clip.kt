@@ -7,7 +7,7 @@ enum class Output(val label: String) {
     PHOTO("Photo"),
 
     /** Each video frame is its own long exposure: a sped-up clip with blur in it. */
-    TIMELAPSE("Time-lapse"),
+    BLUR_VIDEO("Blur video"),
 
     /** Each video frame adds to the last: one exposure, shown as it grows. */
     BUILD_UP("Build-up"),
@@ -33,6 +33,19 @@ data class Clip(val totalNs: Long, val eachNs: Long, val buildUp: Boolean) {
     }
 }
 
+/** A time-lapse: one normal shot every [everyNs], for [totalNs], or until stopped if that is null. */
+data class Lapse(val everyNs: Long, val totalNs: Long?) {
+    val clip get() = Clip(totalNs ?: Long.MAX_VALUE, everyNs, false)
+
+    /** How many times faster than life it plays. */
+    val speed get() = everyNs * Clip.FPS / 1e9
+
+    companion object {
+        /** The camera and encoder need this long for each shot. */
+        const val SHORTEST_NS = 200_000_000L
+    }
+}
+
 /**
  * Says when to write a video frame. It works from the time since the clip began, not from the last
  * video frame, so small errors do not add up over an hour.
@@ -45,7 +58,7 @@ class ClipClock(private val clip: Clip) {
 
     /** A camera frame began [sinceStartNs] into the clip and fills [spanNs]. True: write a video frame. */
     fun onFrame(sinceStartNs: Long, spanNs: Long): Boolean {
-        val covered = sinceStartNs + spanNs + spanNs / 2
+        val covered = sinceStartNs + spanNs + spanNs / 2 // Half a frame of slack for uneven timing.
         if (covered >= clip.totalNs) ended = true
         val due = covered / clip.eachNs
         if (due <= written) return false

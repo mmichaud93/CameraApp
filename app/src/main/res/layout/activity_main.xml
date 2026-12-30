@@ -12,6 +12,12 @@
         android:layout_height="wrap_content"
         android:layout_gravity="top|center_horizontal" />
 
+    <com.cameraapp.TiltOverlay
+        android:id="@+id/tiltOverlay"
+        android:layout_width="0dp"
+        android:layout_height="0dp"
+        android:visibility="gone" />
+
     <TextView
         android:id="@+id/status"
         android:layout_width="match_parent"
@@ -56,6 +62,7 @@
             <Button android:id="@+id/zoomLock" style="@style/Chip" />
             <Button android:id="@+id/stabiliser" style="@style/Chip" />
             <Button android:id="@+id/focus" style="@style/Chip" />
+            <Button android:id="@+id/tilt" style="@style/Chip" />
             <Button android:id="@+id/lens" style="@style/Chip" />
         </LinearLayout>
 
@@ -135,26 +142,91 @@
         </LinearLayout>
 
         <LinearLayout
+            android:id="@+id/lapsePanel"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:orientation="vertical">
+
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="36dp"
+                android:gravity="center_vertical">
+                <TextView style="@style/RowLabel" android:text="@string/every" />
+                <EditText
+                    android:id="@+id/everySeconds"
+                    style="@style/TimeBox"
+                    android:imeOptions="actionDone|flagNoExtractUi"
+                    android:inputType="numberDecimal"
+                    android:maxLength="6" />
+                <TextView style="@style/TimeUnit" android:labelFor="@id/everySeconds" android:text="@string/seconds" />
+            </LinearLayout>
+
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="36dp"
+                android:gravity="center_vertical">
+                <TextView style="@style/RowLabel" android:text="@string/for_time" />
+                <EditText
+                    android:id="@+id/forMinutes"
+                    style="@style/TimeBox"
+                    android:hint="0"
+                    android:imeOptions="actionNext|flagNoExtractUi"
+                    android:inputType="number"
+                    android:nextFocusForward="@+id/forSeconds"
+                    android:maxLength="3" />
+                <TextView style="@style/TimeUnit" android:labelFor="@id/forMinutes" android:text="@string/minutes" />
+                <EditText
+                    android:id="@+id/forSeconds"
+                    style="@style/TimeBox"
+                    android:hint="0"
+                    android:imeOptions="actionDone|flagNoExtractUi"
+                    android:inputType="numberDecimal"
+                    android:maxLength="6" />
+                <TextView style="@style/TimeUnit" android:labelFor="@id/forSeconds" android:text="@string/seconds" />
+            </LinearLayout>
+
+            <TextView
+                android:id="@+id/lapseText"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:gravity="center"
+                android:minLines="2"
+                android:textColor="#B3FFFFFF"
+                android:textSize="12sp" />
+        </LinearLayout>
+
+        <LinearLayout
             android:layout_width="match_parent"
             android:layout_height="80dp"
             android:gravity="center_vertical">
-            <ImageButton
-                android:id="@+id/gallery"
-                android:layout_width="48dp"
-                android:layout_height="48dp"
-                android:background="#33FFFFFF"
-                android:contentDescription="@string/gallery"
-                android:scaleType="centerCrop" />
-            <Button android:id="@+id/modePhoto" style="@style/Chip" android:text="@string/photo" />
+            <!-- Equal weight on both sides keeps the shutter in the middle. -->
+            <LinearLayout
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_weight="1"
+                android:gravity="center_vertical">
+                <ImageButton
+                    android:id="@+id/gallery"
+                    android:layout_width="48dp"
+                    android:layout_height="48dp"
+                    android:background="#33FFFFFF"
+                    android:contentDescription="@string/gallery"
+                    android:scaleType="centerCrop" />
+                <Button android:id="@+id/modePhoto" style="@style/ModeButton" android:text="@string/photo" />
+            </LinearLayout>
             <ImageButton
                 android:id="@+id/shutter"
                 android:layout_width="72dp"
                 android:layout_height="72dp"
                 android:background="@drawable/shutter_button"
                 android:contentDescription="@string/shutter" />
-            <Button android:id="@+id/modeLong" style="@style/Chip" android:text="@string/long_exposure" />
-            <!-- Balances the gallery button, so the shutter stays in the middle. -->
-            <Space android:layout_width="48dp" android:layout_height="48dp" />
+            <LinearLayout
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_weight="1">
+                <Button android:id="@+id/modeLong" style="@style/ModeButton" android:text="@string/long_exposure" />
+                <Button android:id="@+id/modeLapse" style="@style/ModeButton" android:text="@string/time_lapse" />
+            </LinearLayout>
         </LinearLayout>
     </LinearLayout>
 </FrameLayout>

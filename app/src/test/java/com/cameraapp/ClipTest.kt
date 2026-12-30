@@ -44,4 +44,25 @@ class ClipTest {
     @Test fun `ten minutes at a second each is a 20 second video`() {
         assertEquals(20 * second, Clip(600 * second, second, false).lengthNs)
     }
+
+    @Test fun `a time-lapse writes one video frame for each shot`() {
+        for (every in listOf(Lapse.SHORTEST_NS, second, 30 * second)) {
+            val lapse = Lapse(every, 100 * every)
+            val clock = ClipClock(lapse.clip)
+            var shots = 0
+            while (!clock.ended) {
+                val late = if (shots % 3 == 1) every / 4 else 0 // Shots do not land on time.
+                assertTrue("shot $shots", clock.onFrame(shots * every + late, every))
+                shots++
+            }
+            assertEquals(100, shots)
+        }
+    }
+
+    @Test fun `a time-lapse with no end does not end`() {
+        val clock = ClipClock(Lapse(second, null).clip)
+        for (shot in 0L until 100_000) assertTrue(clock.onFrame(shot * second, second))
+        assertEquals(false, clock.ended)
+        assertEquals(30.0, Lapse(second, null).speed, 0.001)
+    }
 }
