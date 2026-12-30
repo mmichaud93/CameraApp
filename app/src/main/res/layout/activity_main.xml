@@ -73,7 +73,7 @@
                 <EditText
                     android:id="@+id/minutes"
                     style="@style/TimeBox"
-                    android:imeOptions="actionNext"
+                    android:imeOptions="actionNext|flagNoExtractUi"
                     android:inputType="number"
                     android:nextFocusForward="@+id/seconds"
                     android:maxLength="3" />
@@ -81,7 +81,7 @@
                 <EditText
                     android:id="@+id/seconds"
                     style="@style/TimeBox"
-                    android:imeOptions="actionDone"
+                    android:imeOptions="actionDone|flagNoExtractUi"
                     android:inputType="numberDecimal"
                     android:maxLength="6" />
                 <TextView style="@style/TimeUnit" android:labelFor="@id/seconds" android:text="@string/seconds" />

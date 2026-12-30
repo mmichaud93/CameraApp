@@ -58,7 +58,8 @@ class GalleryActivity : Activity() {
             val shot = shots[position]
             val key = shot.uri.toString()
             cell.duration.visibility = if (shot.isVideo) View.VISIBLE else View.GONE
-            cell.duration.text = getString(R.string.video_length, shot.durationMs / 1000 / 60, shot.durationMs / 1000 % 60)
+            val seconds = (shot.durationMs + 999) / 1000 // Rounded up, so a short clip is not 0:00.
+            cell.duration.text = getString(R.string.video_length, seconds / 60, seconds % 60)
             cell.root.contentDescription = getString(if (shot.isVideo) R.string.video else R.string.photo)
             cell.root.tag = key
             cell.picture.setImageBitmap(thumbnails[key])
