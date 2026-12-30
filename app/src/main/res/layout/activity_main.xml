@@ -58,7 +58,8 @@
 
         <LinearLayout
             android:layout_width="match_parent"
-            android:layout_height="44dp">
+            android:layout_height="44dp"
+            android:baselineAligned="false">
             <Button android:id="@+id/zoomLock" style="@style/Chip" />
             <Button android:id="@+id/stabiliser" style="@style/Chip" />
             <Button android:id="@+id/focus" style="@style/Chip" />
@@ -125,7 +126,8 @@
 
             <LinearLayout
                 android:layout_width="match_parent"
-                android:layout_height="44dp">
+                android:layout_height="44dp"
+            android:baselineAligned="false">
                 <Button android:id="@+id/output" style="@style/Chip" />
                 <Button android:id="@+id/blend" style="@style/Chip" />
                 <Button android:id="@+id/timer" style="@style/Chip" />
@@ -223,7 +225,9 @@
             <LinearLayout
                 android:layout_width="0dp"
                 android:layout_height="wrap_content"
-                android:layout_weight="1">
+                android:layout_weight="1"
+                android:baselineAligned="false"
+                android:gravity="center_vertical">
                 <Button android:id="@+id/modeLong" style="@style/ModeButton" android:text="@string/long_exposure" />
                 <Button android:id="@+id/modeLapse" style="@style/ModeButton" android:text="@string/time_lapse" />
             </LinearLayout>

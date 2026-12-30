@@ -7,7 +7,7 @@ import kotlin.math.min
 import kotlin.math.roundToInt
 
 enum class TiltWidth(val label: String, val half: Float) {
-    OFF("Tilt: off", 0f), NARROW("Tilt: narrow", 0.05f), MEDIUM("Tilt: medium", 0.11f), WIDE("Tilt: wide", 0.2f)
+    OFF("Tilt: off", 0f), NARROW("Tilt: thin", 0.05f), MEDIUM("Tilt: mid", 0.11f), WIDE("Tilt: wide", 0.2f)
 }
 
 /**

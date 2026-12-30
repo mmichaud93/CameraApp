@@ -17,7 +17,7 @@
         <item name="android:maxLines">1</item>
         <item name="android:autoSizeTextType">uniform</item>
         <item name="android:autoSizeMinTextSize">9sp</item>
-        <item name="android:autoSizeMaxTextSize">13sp</item>
+        <item name="android:autoSizeMaxTextSize">12sp</item>
         <item name="android:autoSizeStepGranularity">1sp</item>
         <item name="android:textColor">@android:color/white</item>
         <item name="android:textSize">13sp</item>
@@ -27,7 +27,8 @@
     <style name="ModeButton" parent="Chip">
         <item name="android:maxLines">2</item>
         <item name="android:autoSizeTextType">none</item>
-        <item name="android:textSize">12sp</item>
+        <item name="android:padding">0dp</item>
+        <item name="android:textSize">11sp</item>
     </style>
 
     <style name="BarButton" parent="Chip">
@@ -44,6 +45,8 @@
         <item name="android:layout_width">0dp</item>
         <item name="android:layout_height">match_parent</item>
         <item name="android:layout_weight">1</item>
+        <item name="android:layout_marginTop">2dp</item>
+        <item name="android:layout_marginBottom">2dp</item>
         <item name="android:background">#33FFFFFF</item>
         <item name="android:gravity">center</item>
         <item name="android:padding">0dp</item>
