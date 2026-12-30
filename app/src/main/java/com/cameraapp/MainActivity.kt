@@ -2,6 +2,7 @@ package com.cameraapp
 
 import android.Manifest
 import android.app.Activity
+import android.content.Intent
 import android.content.pm.ActivityInfo
 import android.content.pm.PackageManager
 import android.content.res.Configuration
@@ -28,6 +29,7 @@ import android.widget.FrameLayout
 import android.widget.SeekBar
 import com.cameraapp.databinding.ActivityMainBinding
 import java.util.Locale
+import java.util.concurrent.Executors
 import kotlin.math.abs
 
 class MainActivity : Activity(), CameraController.Events {
@@ -37,6 +39,7 @@ class MainActivity : Activity(), CameraController.Events {
     private val prefs by lazy { getPreferences(MODE_PRIVATE) }
     private val clock = Handler(Looper.getMainLooper())
 
+    private val loader = Executors.newSingleThreadExecutor()
     private var lenses = emptyList<Lens>()
     private var lensIndex = 0
     private var mode = Mode.PHOTO
@@ -108,6 +111,7 @@ class MainActivity : Activity(), CameraController.Events {
 
     override fun onDestroy() {
         getSystemService(DisplayManager::class.java).unregisterDisplayListener(turned)
+        loader.shutdown()
         super.onDestroy()
     }
 
@@ -243,6 +247,7 @@ class MainActivity : Activity(), CameraController.Events {
         }
         ui.modePhoto.setOnClickListener { changeMode(Mode.PHOTO) }
         ui.modeLong.setOnClickListener { changeMode(Mode.LONG) }
+        ui.gallery.setOnClickListener { startActivity(Intent(this, GalleryActivity::class.java)) }
         ui.shutter.setOnClickListener { pressShutter() }
     }
 
@@ -368,7 +373,20 @@ class MainActivity : Activity(), CameraController.Events {
 
     override fun onProcessing() { phase = Phase.SAVING; say("Saving"); render() }
 
-    override fun onDone(message: String) = finish(message)
+    override fun onDone(message: String) {
+        finish(message)
+        showLatest()
+    }
+
+    /** Puts the newest shot on the gallery button. */
+    private fun showLatest() {
+        if (isDestroyed) return // A video can finish saving after the screen has gone.
+        loader.execute {
+            val library = MediaLibrary(applicationContext)
+            val picture = library.shots().firstOrNull()?.let(library::thumbnail)
+            runOnUiThread { ui.gallery.setImageBitmap(picture) }
+        }
+    }
 
     override fun onCameraError(message: String) {
         opened = false
@@ -395,6 +413,7 @@ class MainActivity : Activity(), CameraController.Events {
     override fun onResume() {
         super.onResume()
         resumed = true
+        showLatest()
         if (checkSelfPermission(Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED) openCamera()
         else if (!asked) { asked = true; requestPermissions(arrayOf(Manifest.permission.CAMERA), 1) }
         else say("Allow the camera in Settings to use this app")
@@ -475,6 +494,7 @@ class MainActivity : Activity(), CameraController.Events {
         ui.timer.mark(if (timerSeconds == 0) "Timer: off" else "Timer: $timerSeconds s", timerSeconds > 0)
         for (control in listOf(ui.minutes, ui.seconds, ui.isoBar, ui.eachBar, ui.output, ui.blend, ui.timer)) control.isEnabled = idle
 
+        ui.gallery.isEnabled = idle
         ui.modePhoto.mark(getString(R.string.photo), !long)
         ui.modeLong.mark(getString(R.string.long_exposure), long)
         ui.shutter.isActivated = phase == Phase.EXPOSING || phase == Phase.COUNTDOWN

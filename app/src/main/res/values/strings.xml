@@ -9,4 +9,16 @@
     <string name="photo">Photo</string>
     <string name="long_exposure">Long exposure</string>
     <string name="zoom">Zoom</string>
+    <string name="gallery">Gallery</string>
+    <string name="back">Back</string>
+    <string name="back_to_camera">Back to camera</string>
+    <string name="nothing_yet">Nothing taken yet</string>
+    <string name="video">Video</string>
+    <string name="video_length">%1$d:%2$02d</string>
+    <string name="share">Share</string>
+    <string name="delete">Delete</string>
+    <string name="delete_photo">Delete this photo for good?</string>
+    <string name="delete_video">Delete this video for good?</string>
+    <string name="cannot_open">Cannot open this file</string>
+    <string name="cannot_delete">Android will not let this app delete this file</string>
 </resources>

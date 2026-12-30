@@ -138,6 +138,13 @@
             android:layout_width="match_parent"
             android:layout_height="80dp"
             android:gravity="center_vertical">
+            <ImageButton
+                android:id="@+id/gallery"
+                android:layout_width="48dp"
+                android:layout_height="48dp"
+                android:background="#33FFFFFF"
+                android:contentDescription="@string/gallery"
+                android:scaleType="centerCrop" />
             <Button android:id="@+id/modePhoto" style="@style/Chip" android:text="@string/photo" />
             <ImageButton
                 android:id="@+id/shutter"
@@ -146,6 +153,8 @@
                 android:background="@drawable/shutter_button"
                 android:contentDescription="@string/shutter" />
             <Button android:id="@+id/modeLong" style="@style/Chip" android:text="@string/long_exposure" />
+            <!-- Balances the gallery button, so the shutter stays in the middle. -->
+            <Space android:layout_width="48dp" android:layout_height="48dp" />
         </LinearLayout>
     </LinearLayout>
 </FrameLayout>

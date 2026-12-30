@@ -3,6 +3,7 @@
 An Android camera for people who want control. Needs Android 11 or later.
 
 - **Zoom that holds.** The zoom stays where you set it. Video stabilisation and auto framing, which move the crop, are off. "Lock zoom" ignores stray pinches. "Steady" turns the lens's own stabiliser on for handheld shots.
+- **Gallery.** The button by the shutter shows what you have taken. Pinch or double tap to look closer, swipe for the next, and share or delete from the top bar.
 - **Landscape.** Turn the phone and the controls move beside the preview.
 - **Long exposure.** Type a time in minutes and seconds, from 0.001 s to 60 min. Set an ISO, a timer and a blend. When the time is past what the sensor allows, or the scene is too bright, the app takes many frames and merges them.
   - *Smooth* averages: water, clouds, crowds.
