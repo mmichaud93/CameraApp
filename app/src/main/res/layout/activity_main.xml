@@ -74,7 +74,7 @@
                 android:layout_height="40dp"
                 android:baselineAligned="false"
                 android:gravity="center_vertical">
-                <Button android:id="@+id/zoomLock" style="@style/Choice" android:layout_width="64dp" android:layout_weight="0" />
+                <Button android:id="@+id/zoomLock" style="@style/Choice" android:layout_width="84dp" android:layout_weight="0" />
                 <SeekBar
                     android:id="@+id/zoomBar"
                     android:layout_width="0dp"

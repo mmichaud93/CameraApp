@@ -34,6 +34,7 @@ import android.widget.FrameLayout
 import android.widget.SeekBar
 import com.cameraapp.databinding.ActivityMainBinding
 import java.math.BigDecimal
+import java.math.RoundingMode
 import java.util.Locale
 import java.util.concurrent.Executors
 import kotlin.math.abs
@@ -393,7 +394,7 @@ class MainActivity : Activity(), CameraController.Events {
     }
 
     private fun shortHint() =
-        if (mode == Mode.LAPSE) "Too short: raise For or lower Every" else "Too short: raise Time or lower Per frame"
+        if (mode == Mode.LAPSE) "Too short: raise For or lower Every" else "Too short: raise Time or lower Each frame"
 
     override fun onKeyDown(keyCode: Int, event: KeyEvent): Boolean {
         if (keyCode != KeyEvent.KEYCODE_VOLUME_DOWN && keyCode != KeyEvent.KEYCODE_VOLUME_UP) {
@@ -545,7 +546,7 @@ class MainActivity : Activity(), CameraController.Events {
         ui.zoomValue.text = String.format(Locale.US, "%.2fx", zoom)
         ui.zoomBar.progress = current?.zoom?.stepFor(zoom) ?: 0
         ui.zoomBar.isEnabled = idle && !zoomLocked
-        ui.zoomLock.text = if (zoomLocked) "Locked" else "Lock"
+        ui.zoomLock.text = if (zoomLocked) "Zoom locked" else "Lock zoom"
         ui.zoomLock.isSelected = zoomLocked
 
         ui.timer.show("Timer", timers[mode]?.takeIf { it > 0 }?.let { "$it s" } ?: "Off", timers[mode] != 0)
@@ -610,14 +611,14 @@ class MainActivity : Activity(), CameraController.Events {
         if (tooShort()) return explain(shortHint(), true)
         if (mode == Mode.LAPSE) {
             val lapse = lapse()
-            val length = if (lapseEnds) String.format(Locale.US, "%.1f s video", lapse.clip.lengthNs / 1e9)
+            val length = if (lapseEnds) videoLength(lapse.clip)
             else String.format(Locale.US, "10 min makes a %.0f s video", 600 / lapse.speed)
             return explain(String.format(Locale.US, "Plays %.0fx faster. %s", lapse.speed, length), false)
         }
         val plan = plan() ?: return explain("", false)
         val clip = clip()
         val what = when {
-            clip != null -> String.format(Locale.US, "%.1f s video", clip.lengthNs / 1e9)
+            clip != null -> videoLength(clip)
             plan.stacked -> "${plan.frames} frames of ${ShutterTimes.label(plan.frameNs)}"
             else -> "One ${ShutterTimes.label(plan.frameNs)} frame"
         }
@@ -629,6 +630,9 @@ class MainActivity : Activity(), CameraController.Events {
         }
         explain("$what, ISO ${plan.iso}, $light", abs(ev) > 0.5)
     }
+
+    private fun videoLength(clip: Clip) =
+        BigDecimal.valueOf(clip.lengthNs, 9).setScale(1, RoundingMode.HALF_UP).stripTrailingZeros().toPlainString() + " s video"
 
     private fun explain(text: String, warn: Boolean) {
         ui.planText.text = text
