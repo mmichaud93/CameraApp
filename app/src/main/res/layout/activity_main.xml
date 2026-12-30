@@ -3,7 +3,8 @@
     android:id="@+id/root"
     android:layout_width="match_parent"
     android:layout_height="match_parent"
-    android:background="@android:color/black">
+    android:background="@android:color/black"
+    android:focusableInTouchMode="true">
 
     <com.cameraapp.PreviewView
         android:id="@+id/preview"
@@ -66,21 +67,29 @@
 
             <LinearLayout
                 android:layout_width="match_parent"
-                android:layout_height="40dp"
+                android:layout_height="36dp"
                 android:gravity="center_vertical">
                 <TextView style="@style/RowLabel" android:text="@string/time" />
-                <SeekBar
-                    android:id="@+id/timeBar"
-                    android:layout_width="0dp"
-                    android:layout_height="match_parent"
-                    android:layout_weight="1"
-                    android:contentDescription="@string/time" />
-                <TextView android:id="@+id/timeValue" style="@style/RowValue" />
+                <EditText
+                    android:id="@+id/minutes"
+                    style="@style/TimeBox"
+                    android:imeOptions="actionNext"
+                    android:inputType="number"
+                    android:nextFocusForward="@+id/seconds"
+                    android:maxLength="3" />
+                <TextView style="@style/TimeUnit" android:labelFor="@id/minutes" android:text="@string/minutes" />
+                <EditText
+                    android:id="@+id/seconds"
+                    style="@style/TimeBox"
+                    android:imeOptions="actionDone"
+                    android:inputType="numberDecimal"
+                    android:maxLength="6" />
+                <TextView style="@style/TimeUnit" android:labelFor="@id/seconds" android:text="@string/seconds" />
             </LinearLayout>
 
             <LinearLayout
                 android:layout_width="match_parent"
-                android:layout_height="40dp"
+                android:layout_height="36dp"
                 android:gravity="center_vertical">
                 <TextView style="@style/RowLabel" android:text="@string/iso" />
                 <SeekBar
@@ -93,8 +102,24 @@
             </LinearLayout>
 
             <LinearLayout
+                android:id="@+id/eachRow"
+                android:layout_width="match_parent"
+                android:layout_height="36dp"
+                android:gravity="center_vertical">
+                <TextView style="@style/RowLabel" android:text="@string/each" />
+                <SeekBar
+                    android:id="@+id/eachBar"
+                    android:layout_width="0dp"
+                    android:layout_height="match_parent"
+                    android:layout_weight="1"
+                    android:contentDescription="@string/each" />
+                <TextView android:id="@+id/eachValue" style="@style/RowValue" />
+            </LinearLayout>
+
+            <LinearLayout
                 android:layout_width="match_parent"
                 android:layout_height="44dp">
+                <Button android:id="@+id/output" style="@style/Chip" />
                 <Button android:id="@+id/blend" style="@style/Chip" />
                 <Button android:id="@+id/timer" style="@style/Chip" />
             </LinearLayout>

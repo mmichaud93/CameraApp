@@ -103,6 +103,15 @@ class FrameStacker(private val width: Int, private val height: Int, private val 
         }
     }
 
+    /** Forgets all frames, to start the next picture. */
+    fun reset() {
+        luma.fill(0)
+        u.fill(0)
+        v.fill(0)
+        brightest?.fill(-1)
+        frames = 0
+    }
+
     /** The merged picture as NV21 bytes, ready for a JPEG encoder. */
     fun toNv21(): ByteArray {
         check(frames > 0) { "No frames" }

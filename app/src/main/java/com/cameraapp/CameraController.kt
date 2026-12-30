@@ -29,6 +29,7 @@ import android.util.Log
 import android.util.Size
 import android.view.Surface
 import java.io.ByteArrayOutputStream
+import java.util.Locale
 import kotlin.math.abs
 import kotlin.math.max
 
@@ -60,7 +61,7 @@ class CameraController(private val context: Context, private val events: Events)
         fun onPreview()
         /** A light reading, with the limits of the lens in use: a zoom camera may switch lenses. */
         fun onMeter(metered: Double, limits: SensorLimits?)
-        fun onExposing(plan: ExposurePlan)
+        fun onExposing(totalNs: Long)
         fun onFrames(count: Int)
         fun onProcessing()
 
@@ -69,8 +70,16 @@ class CameraController(private val context: Context, private val events: Events)
         fun onCameraError(message: String)
     }
 
-    private class LongJob(val plan: ExposurePlan, val blend: Blend, val rotation: Int, val size: Size) {
+    private class LongJob(
+        val plan: ExposurePlan, val blend: Blend, val clip: Clip?, val rotation: Int, val size: Size, store: PhotoStore,
+    ) {
         val stacker = FrameStacker(size.width, size.height, blend)
+        val clock = clip?.let(::ClipClock)
+        val video = clip?.let { VideoWriter(store, size.width, size.height, rotation) }
+        val totalNs = clip?.totalNs ?: plan.totalNs
+
+        /** One exposure needs one request; anything else keeps the camera running. */
+        val repeats = plan.stacked || clip != null
         var firstTimestamp = -1L
         var lastTimestamp = -1L
 
@@ -78,6 +87,7 @@ class CameraController(private val context: Context, private val events: Events)
         var actualFrameNs: Long? = null
         var actualIso: Int? = null
         var ended = false
+        var videoError: String? = null
     }
 
     private val manager = context.getSystemService(CameraManager::class.java)
@@ -94,6 +104,7 @@ class CameraController(private val context: Context, private val events: Events)
     private var reader: ImageReader? = null
     private var info: Info? = null
     private var mode = Mode.PHOTO
+    private var video = false
     private var zoom = 1f
     private var stabilise = false
     private var focus = Focus.AUTO
@@ -157,10 +168,11 @@ class CameraController(private val context: Context, private val events: Events)
         return limits
     }
 
-    fun open(lens: Lens, texture: SurfaceTexture, mode: Mode, zoom: Float, stabilise: Boolean, focus: Focus) =
+    fun open(lens: Lens, texture: SurfaceTexture, mode: Mode, video: Boolean, zoom: Float, stabilise: Boolean, focus: Focus) =
         camera.post {
             closeOnCameraThread()
             this.mode = mode
+            this.video = video
             this.zoom = zoom
             this.stabilise = stabilise
             this.focus = focus
@@ -198,9 +210,11 @@ class CameraController(private val context: Context, private val events: Events)
         })
     }
 
-    fun setMode(value: Mode) = camera.post {
-        if (mode == value || exposing) return@post
+    /** [video] picks a smaller frame, which an encoder can take. */
+    fun setMode(value: Mode, video: Boolean) = camera.post {
+        if (exposing) return@post
         mode = value
+        this.video = video
         if (device != null) guard { startSession() }
     }
 
@@ -216,7 +230,8 @@ class CameraController(private val context: Context, private val events: Events)
         if (session != null && !exposing) guard { startPreview() }
     }
 
-    private fun startSession(smallStack: Boolean = false) {
+    private fun startSession(fallback: Boolean = false) {
+        val smallStack = fallback || video
         val opened = device ?: return
         val c = info ?: return
         val preview = previewSurface ?: return
@@ -253,7 +268,7 @@ class CameraController(private val context: Context, private val events: Events)
                 override fun onConfigureFailed(failed: CameraCaptureSession) {
                     if (device !== opened || reader !== newReader) return
                     // Some phones cannot run the preview beside full-size raw frames.
-                    if (mode == Mode.LONG && !smallStack) guard { startSession(smallStack = true) }
+                    if (mode == Mode.LONG && !smallStack) guard { startSession(fallback = true) }
                     else fail("This phone refused the camera set-up")
                 }
             },
@@ -352,7 +367,7 @@ class CameraController(private val context: Context, private val events: Events)
 
     // Long exposure
 
-    fun startLong(plan: ExposurePlan, blend: Blend, deviceRotation: Int) = camera.post {
+    fun startLong(plan: ExposurePlan, blend: Blend, clip: Clip?, deviceRotation: Int) = camera.post {
         val opened = device
         val live = session
         val target = reader
@@ -363,11 +378,15 @@ class CameraController(private val context: Context, private val events: Events)
         val turn = rotation(deviceRotation)
         stack.post {
             val started = try {
-                LongJob(plan, blend, turn, Size(target.width, target.height))
+                LongJob(plan, blend, clip, turn, Size(target.width, target.height), store)
             } catch (e: OutOfMemoryError) {
                 Log.e(TAG, "No room to merge frames", e)
                 camera.post { exposing = false }
                 return@post done("Not enough memory for this shot")
+            } catch (e: Exception) {
+                Log.e(TAG, "Cannot start the video", e)
+                camera.post { exposing = false }
+                return@post done("Could not start the video: ${e.message}")
             }
             job = started
             camera.post {
@@ -382,7 +401,7 @@ class CameraController(private val context: Context, private val events: Events)
         // Not the still template: it may hand back a frame taken before the shutter opened.
         val request = opened.createCaptureRequest(CameraDevice.TEMPLATE_PREVIEW).apply {
             addTarget(target.surface)
-            if (plan.stacked) addTarget(previewSurface!!)
+            if (started.repeats) addTarget(previewSurface!!)
             holdFrame()
             // Focus and colour must not shift while the shutter is open.
             if (focus == Focus.AUTO) lastDistance?.let { focusAt(it) }
@@ -391,12 +410,12 @@ class CameraController(private val context: Context, private val events: Events)
             set(CaptureRequest.CONTROL_AE_MODE, CameraMetadata.CONTROL_AE_MODE_OFF)
             set(CaptureRequest.SENSOR_EXPOSURE_TIME, plan.frameNs)
             set(CaptureRequest.SENSOR_SENSITIVITY, plan.iso)
-            set(CaptureRequest.SENSOR_FRAME_DURATION, plan.frameNs)
+            set(CaptureRequest.SENSOR_FRAME_DURATION, plan.intervalNs)
             if (info!!.get(Info.CONTROL_POST_RAW_SENSITIVITY_BOOST_RANGE) != null) {
                 set(CaptureRequest.CONTROL_POST_RAW_SENSITIVITY_BOOST, 100)
             }
         }.build()
-        Log.i(TAG, "Exposing: $plan")
+        Log.i(TAG, "Exposing: $plan ${started.clip} ${started.size}")
         val callback = object : CameraCaptureSession.CaptureCallback() {
             override fun onCaptureCompleted(s: CameraCaptureSession, r: CaptureRequest, result: TotalCaptureResult) {
                 val time = result.get(CaptureResult.SENSOR_EXPOSURE_TIME) ?: plan.frameNs
@@ -410,13 +429,13 @@ class CameraController(private val context: Context, private val events: Events)
             }
 
             override fun onCaptureFailed(s: CameraCaptureSession, r: CaptureRequest, failure: CaptureFailure) {
-                if (!plan.stacked) stack.post { endJob(started, "The camera dropped that shot") }
+                if (!started.repeats) stack.post { endJob(started, "The camera dropped that shot") }
             }
         }
         live.stopRepeating()
-        if (plan.stacked) live.setRepeatingRequest(request, callback, camera)
+        if (started.repeats) live.setRepeatingRequest(request, callback, camera)
         else live.capture(request, callback, camera)
-        main.post { events.onExposing(plan) }
+        main.post { events.onExposing(started.totalNs) }
     }
 
     /** Ends the shot early and keeps the frames gathered so far. */
@@ -434,16 +453,54 @@ class CameraController(private val context: Context, private val events: Events)
                 Log.e(TAG, "Merge failed", e)
                 return endJob(current, "Could not merge the frames")
             }
+            if (current.video != null) return addToVideo(current, current.video)
             val count = current.stacker.frames
             main.post { events.onFrames(count) }
             if (count >= ExposurePlan.MAX_FRAMES) endJob(current, "") else endIfCovered(current)
         }
     }
 
+    private fun addToVideo(current: LongJob, video: VideoWriter) {
+        val clock = current.clock ?: return
+        val span = max(current.actualFrameNs ?: current.plan.frameNs, current.plan.intervalNs)
+        if (clock.onFrame(current.lastTimestamp - current.firstTimestamp, span)) {
+            try {
+                video.add(current.stacker.toNv21())
+            } catch (e: Exception) {
+                Log.e(TAG, "Encoding failed", e)
+                current.videoError = "Could not write the video: ${e.message}"
+                return endJob(current, "")
+            }
+            if (current.clip?.buildUp == false) current.stacker.reset()
+            main.post { events.onFrames(video.frames) }
+        }
+        if (clock.ended || current.stacker.frames >= ExposurePlan.MAX_FRAMES) endJob(current, "")
+    }
+
+    private fun finishVideo(ending: LongJob, video: VideoWriter) {
+        ending.stacker.close()
+        val problem = ending.videoError ?: if (video.frames < 2) "Stopped too soon to make a video" else null
+        if (problem != null) {
+            video.cancel()
+            return done(problem)
+        }
+        main.post { events.onProcessing() }
+        try {
+            video.finish()
+        } catch (e: Exception) {
+            Log.e(TAG, "Encoding failed", e)
+            video.cancel()
+            return done("Could not finish the video: ${e.message}")
+        }
+        val took = ShutterTimes.label(ending.lastTimestamp - ending.firstTimestamp + ending.plan.intervalNs)
+        done(String.format(Locale.US, "Saved: a %.1f s video of %s, %d frames",
+            video.frames / Clip.FPS.toDouble(), took, video.frames))
+    }
+
     /** The image and the camera's report on it come in either order, so both call this. */
     private fun endIfCovered(current: LongJob) {
         val actual = current.actualFrameNs ?: return
-        if (current.ended || current.stacker.frames == 0) return
+        if (current.ended || current.clip != null || current.stacker.frames == 0) return
         if (current.plan.isCovered(current.lastTimestamp - current.firstTimestamp, actual)) endJob(current, "")
     }
 
@@ -461,6 +518,7 @@ class CameraController(private val context: Context, private val events: Events)
                 startPreview()
             }
         }
+        if (ending.video != null) return finishVideo(ending, ending.video)
         val stacker = ending.stacker
         if (stacker.frames == 0) {
             stacker.close()

@@ -43,12 +43,16 @@ data class ExposurePlan(
     val frames: Int,
     /** Stops brighter (+) or darker (-) than the light meter asks for; null with no reading. */
     val evOffset: Double?,
+    /** Time from the start of one frame to the start of the next. */
+    val intervalNs: Long = frameNs,
 ) {
     val stacked get() = frames > 1
 
     /** True once frames of [actualNs], the last begun [sinceFirstNs] after the first, cover the time asked for. */
-    fun isCovered(sinceFirstNs: Long, actualNs: Long = frameNs) =
-        !stacked || sinceFirstNs + actualNs >= totalNs - actualNs / 2
+    fun isCovered(sinceFirstNs: Long, actualNs: Long = frameNs): Boolean {
+        val span = intervalNs - frameNs + actualNs
+        return !stacked || sinceFirstNs + span >= totalNs - span / 2
+    }
 
     companion object {
         /**
@@ -83,14 +87,15 @@ data class ExposurePlan(
                     }
                 }
             }
-            val interval = max(frameNs, limits.minFrameNs)
+            // Space the frames out if the shot is so long that it would pass MAX_FRAMES.
+            val interval = max(max(frameNs, limits.minFrameNs), totalNs / MAX_FRAMES)
             val frames = if (frameNs * 100 >= totalNs * 99) {
                 1
             } else {
                 min(MAX_FRAMES, max(1, ceil(totalNs.toDouble() / interval).toInt()))
             }
             val light = frameNs.toDouble() * iso * if (blend == Blend.ADD) frames else 1
-            return ExposurePlan(totalNs, frameNs, iso, frames, metered?.let { log2(light / it) })
+            return ExposurePlan(totalNs, frameNs, iso, frames, metered?.let { log2(light / it) }, interval)
         }
 
         /** Rounds up, so that a lost nanosecond never calls for one more frame. */

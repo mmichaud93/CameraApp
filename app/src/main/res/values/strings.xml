@@ -2,6 +2,9 @@
     <string name="app_name">CameraApp</string>
     <string name="shutter">Shutter</string>
     <string name="time">Time</string>
+    <string name="minutes">min</string>
+    <string name="seconds">sec</string>
+    <string name="each">Each</string>
     <string name="iso">ISO</string>
     <string name="photo">Photo</string>
     <string name="long_exposure">Long exposure</string>

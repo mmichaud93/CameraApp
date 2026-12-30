@@ -60,4 +60,15 @@ class FrameStackerTest {
         near(137, out.at(0)) // 100 * 2^(1/2.2)
         assertEquals(255, out.at(1))
     }
+
+    @Test fun `reset leaves nothing behind`() {
+        for (blend in Blend.entries) FrameStacker(width, height, blend).use { s ->
+            s.addFrame(40, 40) { _, _ -> 240 }
+            s.reset()
+            s.addFrame(90, 200) { _, _ -> 60 }
+            val out = s.toNv21()
+            near(60, out.at(0))
+            assertEquals(200, out.at(width * height))
+        }
+    }
 }
