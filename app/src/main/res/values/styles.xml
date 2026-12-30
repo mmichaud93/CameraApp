@@ -1,6 +1,8 @@
 <resources>
     <color name="accent">#FFC542</color>
-    <color name="panel">#B3000000</color>
+    <color name="panel">#99000000</color>
+    <color name="quiet">#99FFFFFF</color>
+    <color name="warning">#FF8A65</color>
 
     <style name="AppTheme" parent="android:Theme.Material.NoActionBar">
         <item name="android:windowBackground">@android:color/black</item>
@@ -23,12 +25,32 @@
         <item name="android:textSize">13sp</item>
     </style>
 
-    <!-- Two lines are fine here: the row is tall. -->
-    <style name="ModeButton" parent="Chip">
+    <!-- One of a row of choices, all in view; the chosen one is lit. -->
+    <style name="Choice" parent="Chip">
+        <item name="android:layout_height">match_parent</item>
+        <item name="android:background">@drawable/choice_background</item>
+        <item name="android:textColor">@color/choice_text</item>
+    </style>
+
+    <style name="ModeTab" parent="Chip">
+        <item name="android:layout_height">match_parent</item>
+        <item name="android:autoSizeMaxTextSize">15sp</item>
+        <item name="android:fontFamily">sans-serif-medium</item>
+        <item name="android:textColor">@color/tab_text</item>
+    </style>
+
+    <!-- A name over its value; a tap moves to the next value. -->
+    <style name="Option" parent="Chip">
+        <item name="android:layout_height">match_parent</item>
         <item name="android:maxLines">2</item>
         <item name="android:autoSizeTextType">none</item>
-        <item name="android:padding">0dp</item>
-        <item name="android:textSize">11sp</item>
+        <item name="android:textSize">12sp</item>
+    </style>
+
+    <style name="Gap">
+        <item name="android:layout_width">0dp</item>
+        <item name="android:layout_height">1dp</item>
+        <item name="android:layout_weight">1</item>
     </style>
 
     <style name="BarButton" parent="Chip">
@@ -58,14 +80,14 @@
     <style name="TimeUnit">
         <item name="android:layout_width">wrap_content</item>
         <item name="android:layout_height">wrap_content</item>
-        <item name="android:paddingStart">8dp</item>
-        <item name="android:paddingEnd">16dp</item>
+        <item name="android:paddingStart">6dp</item>
+        <item name="android:paddingEnd">10dp</item>
         <item name="android:textColor">#B3FFFFFF</item>
         <item name="android:textSize">14sp</item>
     </style>
 
     <style name="RowLabel">
-        <item name="android:layout_width">56dp</item>
+        <item name="android:layout_width">68dp</item>
         <item name="android:layout_height">wrap_content</item>
         <item name="android:textColor">#B3FFFFFF</item>
         <item name="android:textSize">13sp</item>

@@ -3,14 +3,14 @@ package com.cameraapp
 import kotlin.math.max
 
 /** What a long exposure turns into. */
-enum class Output(val label: String) {
-    PHOTO("Photo"),
+enum class Output {
+    PHOTO,
 
     /** Each video frame is its own long exposure: a sped-up clip with blur in it. */
-    BLUR_VIDEO("Blur video"),
+    BLUR_VIDEO,
 
     /** Each video frame adds to the last: one exposure, shown as it grows. */
-    BUILD_UP("Build-up"),
+    BUILD_UP,
 }
 
 /** A clip that covers [totalNs] of real time, with [eachNs] of it behind every video frame. */

@@ -4,7 +4,7 @@
     <string name="time">Time</string>
     <string name="minutes">min</string>
     <string name="seconds">sec</string>
-    <string name="each">Each</string>
+    <string name="each">Per frame</string>
     <string name="iso">ISO</string>
     <string name="photo">Photo</string>
     <string name="long_exposure">Long exposure</string>
@@ -12,6 +12,17 @@
     <string name="time_lapse">Time-lapse</string>
     <string name="every">Every</string>
     <string name="for_time">For</string>
+    <string name="look">Blend</string>
+    <string name="smooth">Smooth</string>
+    <string name="trails">Trails</string>
+    <string name="add_light">Add light</string>
+    <string name="save_as">Save as</string>
+    <string name="blur_video">Blur video</string>
+    <string name="build_up">Build-up</string>
+    <string name="run">Run</string>
+    <string name="until_stopped">Until I stop</string>
+    <string name="set_time">Set time</string>
+    <string name="zoom_reset">Zoom. Tap for 1x</string>
     <string name="gallery">Gallery</string>
     <string name="back">Back</string>
     <string name="back_to_camera">Back to camera</string>

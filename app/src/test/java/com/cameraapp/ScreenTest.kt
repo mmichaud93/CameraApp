@@ -4,6 +4,8 @@ import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.view.View
+import android.view.ViewGroup
+import android.widget.TextView
 import java.io.File
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -28,18 +30,34 @@ class ScreenTest {
         for (mode in Mode.entries) {
             Robolectric.buildActivity(MainActivity::class.java).use { screen ->
                 screen.get().getPreferences(Context.MODE_PRIVATE).edit()
-                    .putInt("mode", mode.ordinal).putInt("output", 1).putInt("tilt", 2).commit()
+                    .putInt("mode", mode.ordinal).putInt("output", 1).putInt("tilt", 2)
+                    .putBoolean("lapseEnds", true).commit()
                 screen.setup()
                 ShadowLooper.idleMainLooper()
                 val root = screen.get().findViewById<View>(R.id.root)
                 val panel = screen.get().findViewById<View>(R.id.panel)
                 root.saveTo("$name-$mode.png")
                 assertTrue("$mode panel starts at ${panel.top}", panel.top >= 0 && panel.bottom <= root.height)
+                checkText(root, "$name $mode")
                 val shutter = screen.get().findViewById<View>(R.id.shutter)
                 val spot = IntArray(2).also(shutter::getLocationInWindow)
                 assertTrue("$mode shutter is off the screen", spot[1] + shutter.height <= root.height)
             }
         }
+    }
+
+    /** Every visible label must fit its box. */
+    private fun checkText(view: View, where: String) {
+        if (view.visibility != View.VISIBLE) return
+        if (view is ViewGroup) for (i in 0 until view.childCount) checkText(view.getChildAt(i), where)
+        val words = (view as? TextView)?.layout ?: return
+        val room = view.width - view.compoundPaddingLeft - view.compoundPaddingRight
+        for (line in 0 until words.lineCount) {
+            assertTrue("$where: '${view.text}' is too wide", words.getLineWidth(line) <= room + 1)
+        }
+        assertTrue("$where: '${view.text}' is too tall", words.height <= view.height)
+        val lines = view.text.lines().size
+        assertTrue("$where: '${view.text}' wraps", words.lineCount <= lines)
     }
 
     private fun View.saveTo(name: String) {

@@ -33,7 +33,7 @@ import kotlin.math.max
 
 enum class Mode { PHOTO, LONG, LAPSE }
 
-enum class Focus(val label: String) { AUTO("Focus: auto"), HOLD("Focus: held"), FAR("Focus: far") }
+enum class Focus(val label: String) { AUTO("Auto"), HOLD("Held"), FAR("Far") }
 
 class Lens(
     val id: String,

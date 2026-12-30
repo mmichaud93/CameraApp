@@ -14,7 +14,9 @@ import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
 import android.text.Editable
+import android.text.SpannableString
 import android.text.TextWatcher
+import android.text.style.ForegroundColorSpan
 import android.view.Gravity
 import android.view.KeyEvent
 import android.view.MotionEvent
@@ -26,6 +28,7 @@ import android.view.WindowInsets
 import android.view.WindowInsetsController
 import android.view.WindowManager
 import android.view.inputmethod.InputMethodManager
+import android.widget.Button
 import android.widget.EditText
 import android.widget.FrameLayout
 import android.widget.SeekBar
@@ -54,10 +57,11 @@ class MainActivity : Activity(), CameraController.Events {
     private var output = Output.PHOTO
     private var eachNs = 1_000_000_000L
     private var everyNs = 2_000_000_000L
-    private var lapseNs: Long? = null
+    private var lapseNs = 600_000_000_000L
+    private var lapseEnds = false
     private var tilt = TiltWidth.OFF
     private var tiltCentre = 0.5f
-    private var timerSeconds = 2
+    private val timers = mutableMapOf(Mode.PHOTO to 0, Mode.LONG to 2, Mode.LAPSE to 0)
     private var timeNs = 4_000_000_000L
     private var manualIso: Int? = null
     private var metered: Double? = null
@@ -74,6 +78,12 @@ class MainActivity : Activity(), CameraController.Events {
 
     private enum class Phase { IDLE, COUNTDOWN, EXPOSING, SAVING }
 
+    private val looks
+        get() = listOf(ui.lookSmooth to Blend.SMOOTH, ui.lookTrails to Blend.TRAILS, ui.lookAdd to Blend.ADD)
+    private val outputs
+        get() = listOf(ui.savePhoto to Output.PHOTO, ui.saveBlur to Output.BLUR_VIDEO, ui.saveBuild to Output.BUILD_UP)
+    private val tabs
+        get() = listOf(ui.modePhoto to Mode.PHOTO, ui.modeLong to Mode.LONG, ui.modeLapse to Mode.LAPSE)
     private val lens get() = lenses.getOrNull(lensIndex)
     private val isoStops: List<Int?>
         get() {
@@ -138,12 +148,12 @@ class MainActivity : Activity(), CameraController.Events {
             ui.preview.place(match, match, Gravity.START or Gravity.CENTER_VERTICAL)
             ui.tiltOverlay.place(ui.preview.width, ui.preview.height, Gravity.START or Gravity.CENTER_VERTICAL)
             ui.panel.place(maxOf(room, least), match, Gravity.END)
-            ui.status.place(maxOf(ui.preview.width, least), wrap, Gravity.TOP or Gravity.START)
+            ui.top.place(maxOf(ui.preview.width, least), wrap, Gravity.TOP or Gravity.START)
         } else {
             ui.preview.place(match, wrap, Gravity.TOP or Gravity.CENTER_HORIZONTAL)
             ui.tiltOverlay.place(ui.preview.width, ui.preview.height, Gravity.TOP or Gravity.CENTER_HORIZONTAL)
             ui.panel.place(match, wrap, Gravity.BOTTOM)
-            ui.status.place(match, wrap, Gravity.TOP)
+            ui.top.place(match, wrap, Gravity.TOP)
         }
         @Suppress("DEPRECATION")
         ui.preview.turn(windowManager.defaultDisplay.rotation)
@@ -158,14 +168,15 @@ class MainActivity : Activity(), CameraController.Events {
     private fun load() {
         mode = Mode.entries.getOrElse(prefs.getInt("mode", 0)) { Mode.PHOTO }
         everyNs = prefs.getLong("every", everyNs)
-        lapseNs = prefs.getLong("lapse", 0).takeIf { it > 0 }
+        lapseNs = prefs.getLong("lapse", 0).takeIf { it > 0 } ?: lapseNs
+        lapseEnds = prefs.getBoolean("lapseEnds", false)
         tilt = TiltWidth.entries.getOrElse(prefs.getInt("tilt", 0)) { TiltWidth.OFF }
         tiltCentre = prefs.getFloat("tiltCentre", tiltCentre)
         stabilise = prefs.getBoolean("stabilise", false)
         blend = Blend.entries.getOrElse(prefs.getInt("blend", 0)) { Blend.SMOOTH }
         output = Output.entries.getOrElse(prefs.getInt("output", 0)) { Output.PHOTO }
         eachNs = prefs.getLong("each", eachNs)
-        timerSeconds = prefs.getInt("timer", 2)
+        for (each in Mode.entries) timers[each] = prefs.getInt("timer$each", timers.getValue(each))
         timeNs = prefs.getLong("time", timeNs)
         manualIso = prefs.getInt("iso", 0).takeIf { it > 0 }
     }
@@ -173,16 +184,17 @@ class MainActivity : Activity(), CameraController.Events {
     private fun store() = prefs.edit()
         .putInt("mode", mode.ordinal)
         .putLong("every", everyNs)
-        .putLong("lapse", lapseNs ?: 0)
+        .putLong("lapse", lapseNs)
+        .putBoolean("lapseEnds", lapseEnds)
         .putInt("tilt", tilt.ordinal)
         .putFloat("tiltCentre", tiltCentre)
         .putBoolean("stabilise", stabilise)
         .putInt("blend", blend.ordinal)
         .putInt("output", output.ordinal)
         .putLong("each", eachNs)
-        .putInt("timer", timerSeconds)
         .putLong("time", timeNs)
         .putInt("iso", manualIso ?: 0)
+        .apply { timers.forEach { (mode, seconds) -> putInt("timer$mode", seconds) } }
         .apply()
 
     private fun connectControls() {
@@ -212,6 +224,7 @@ class MainActivity : Activity(), CameraController.Events {
 
         ui.zoomBar.max = ZoomScale.STEPS
         ui.zoomBar.onSlide { step -> lens?.let { changeZoom(it.zoom.ratioAt(step)) } }
+        ui.zoomValue.setOnClickListener { changeZoom(1f) }
         ui.zoomLock.setOnClickListener { zoomLocked = !zoomLocked; render() }
         ui.stabiliser.setOnClickListener {
             stabilise = !stabilise
@@ -235,28 +248,32 @@ class MainActivity : Activity(), CameraController.Events {
         }
         onTyped(ui.minutes, ui.seconds) { typed -> if (typed != null) timeNs = minOf(typed, ShutterTimes.LONGEST) }
         onTyped(null, ui.everySeconds) { typed -> if (typed != null) everyNs = maxOf(typed, Lapse.SHORTEST_NS) }
-        onTyped(ui.forMinutes, ui.forSeconds) { typed -> lapseNs = typed }
-        ui.tilt.setOnClickListener { tilt = TiltWidth.entries[(tilt.ordinal + 1) % TiltWidth.entries.size]; render() }
+        onTyped(ui.forMinutes, ui.forSeconds) { typed -> if (typed != null) lapseNs = typed }
+        ui.runOpen.setOnClickListener { lapseEnds = false; endTyping(); render() }
+        ui.runSet.setOnClickListener { lapseEnds = true; render() }
+        ui.tilt.setOnClickListener {
+            if (tilt == TiltWidth.OFF) finish("Drag on the picture to move the sharp band")
+            tilt = TiltWidth.entries[(tilt.ordinal + 1) % TiltWidth.entries.size]
+            render()
+        }
         ui.isoBar.onSlide { manualIso = isoStops.getOrNull(it); render() }
-        ui.blend.setOnClickListener { blend = Blend.entries[(blend.ordinal + 1) % Blend.entries.size]; render() }
+        for ((button, value) in looks) button.setOnClickListener { blend = value; render() }
         ui.eachBar.max = ShutterTimes.perVideoFrame.lastIndex
         ui.eachBar.onSlide { eachNs = ShutterTimes.perVideoFrame[it]; render() }
-        ui.output.setOnClickListener {
-            val wasVideo = output != Output.PHOTO
-            output = Output.entries[(output.ordinal + 1) % Output.entries.size]
-            if (wasVideo != (output != Output.PHOTO)) {
+        for ((button, value) in outputs) button.setOnClickListener {
+            val wasVideo = wantsVideo
+            output = value
+            if (wasVideo != wantsVideo) {
                 ready = false
                 camera.setMode(mode, wantsVideo)
             }
             render()
         }
         ui.timer.setOnClickListener {
-            timerSeconds = when (timerSeconds) { 0 -> 2; 2 -> 10; else -> 0 }
+            timers[mode] = when (timers[mode]) { 0 -> 2; 2 -> 10; else -> 0 }
             render()
         }
-        ui.modePhoto.setOnClickListener { changeMode(Mode.PHOTO) }
-        ui.modeLong.setOnClickListener { changeMode(Mode.LONG) }
-        ui.modeLapse.setOnClickListener { changeMode(Mode.LAPSE) }
+        for ((tab, value) in tabs) tab.setOnClickListener { endTyping(); changeMode(value) }
         ui.gallery.setOnClickListener { startActivity(Intent(this, GalleryActivity::class.java)) }
         ui.shutter.setOnClickListener { pressShutter() }
     }
@@ -334,13 +351,8 @@ class MainActivity : Activity(), CameraController.Events {
             Phase.SAVING -> Unit
             Phase.IDLE -> when {
                 !ready -> Unit
-                mode == Mode.PHOTO -> { phase = Phase.SAVING; camera.takePhoto(effect(), deviceRotation); render() }
-                mode == Mode.LAPSE -> when {
-                    lapseTooShort() -> say("Too short for a video. Raise For or lower Every.")
-                    else -> { phase = Phase.SAVING; camera.startLapse(Lapse(everyNs, lapseNs), effect(), deviceRotation); render() }
-                }
-                tooShort() -> say("Too short for a video. Raise Time or lower Each.")
-                else -> { phase = Phase.COUNTDOWN; countDown(timerSeconds); render() }
+                tooShort() -> finish(shortHint())
+                else -> { phase = Phase.COUNTDOWN; countDown(timers.getValue(mode)); render() }
             }
         }
     }
@@ -351,10 +363,18 @@ class MainActivity : Activity(), CameraController.Events {
             clock.postDelayed({ countDown(left - 1) }, 1000)
             return
         }
-        val plan = plan() ?: return finish("This lens gives apps no control of the shutter")
         phase = Phase.SAVING // Until the camera says the shutter is open.
-        say("Hold still")
-        camera.startLong(plan, blend, clip(), effect(), deviceRotation)
+        ui.status.visibility = View.GONE
+        when (mode) {
+            Mode.PHOTO -> camera.takePhoto(effect(), deviceRotation)
+            Mode.LAPSE -> camera.startLapse(lapse(), effect(), deviceRotation)
+            Mode.LONG -> {
+                val plan = plan() ?: return finish("This lens gives apps no control of the shutter")
+                say("Hold still")
+                camera.startLong(plan, blend, clip(), effect(), deviceRotation)
+            }
+        }
+        render()
     }
 
     private fun plan() = (activeLimits ?: lens?.limits)?.let {
@@ -364,9 +384,16 @@ class MainActivity : Activity(), CameraController.Events {
     private fun clip() =
         if (output == Output.PHOTO) null else Clip(timeNs, minOf(eachNs, timeNs), output == Output.BUILD_UP)
 
-    private fun lapseTooShort() = lapseNs?.let { it / everyNs < Clip.MIN_FRAMES } == true
+    private fun lapse() = Lapse(everyNs, if (lapseEnds) lapseNs else null)
 
-    private fun tooShort() = (clip()?.videoFrames ?: Clip.MIN_FRAMES) < Clip.MIN_FRAMES
+    private fun tooShort() = when (mode) {
+        Mode.PHOTO -> false
+        Mode.LONG -> (clip()?.videoFrames ?: Clip.MIN_FRAMES) < Clip.MIN_FRAMES
+        Mode.LAPSE -> lapseEnds && lapseNs / everyNs < Clip.MIN_FRAMES
+    }
+
+    private fun shortHint() =
+        if (mode == Mode.LAPSE) "Too short: raise For or lower Every" else "Too short: raise Time or lower Per frame"
 
     override fun onKeyDown(keyCode: Int, event: KeyEvent): Boolean {
         if (keyCode != KeyEvent.KEYCODE_VOLUME_DOWN && keyCode != KeyEvent.KEYCODE_VOLUME_UP) {
@@ -518,43 +545,57 @@ class MainActivity : Activity(), CameraController.Events {
         ui.zoomValue.text = String.format(Locale.US, "%.2fx", zoom)
         ui.zoomBar.progress = current?.zoom?.stepFor(zoom) ?: 0
         ui.zoomBar.isEnabled = idle && !zoomLocked
-        ui.zoomLock.mark(if (zoomLocked) "Zoom locked" else "Lock zoom", zoomLocked)
-        ui.stabiliser.mark(if (stabilise) "Steady: on" else "Steady: off", stabilise)
-        ui.stabiliser.isEnabled = idle && current?.hasStabiliser == true
-        ui.focus.mark(focus.label, focus != Focus.AUTO)
-        ui.focus.isEnabled = idle
-        ui.lens.mark(current?.label ?: "Lens", false)
-        ui.lens.isEnabled = idle && lenses.size > 1
+        ui.zoomLock.text = if (zoomLocked) "Locked" else "Lock"
+        ui.zoomLock.isSelected = zoomLocked
 
-        ui.longPanel.visibility = if (long) View.VISIBLE else View.GONE
-        ui.lapsePanel.visibility = if (mode == Mode.LAPSE) View.VISIBLE else View.GONE
+        ui.timer.show("Timer", timers[mode]?.takeIf { it > 0 }?.let { "$it s" } ?: "Off", timers[mode] != 0)
+        ui.focus.show("Focus", focus.label, focus != Focus.AUTO)
+        ui.stabiliser.show("Steady", if (stabilise) "On" else "Off", stabilise)
+        ui.tilt.show("Tilt-shift", tilt.label, tilt != TiltWidth.OFF)
+        ui.lens.show("Lens", current?.label ?: "None", false)
+        ui.lens.isEnabled = idle && lenses.size > 1
+        ui.tiltOverlay.mark(tiltCentre, tilt)
+
+        // Only the settings that matter now: this mode's, and none while the camera is at work.
+        val busy = phase == Phase.EXPOSING || phase == Phase.COUNTDOWN
+        ui.options.showIf(!busy)
+        ui.settings.showIf(!busy)
+        ui.longPanel.showIf(long)
+        ui.lapsePanel.showIf(mode == Mode.LAPSE)
+        ui.planText.showIf(mode != Mode.PHOTO)
+        ui.eachRow.showIf(output != Output.PHOTO)
+        ui.forRow.showIf(lapseEnds)
+        ui.gallery.visibility = if (busy) View.INVISIBLE else View.VISIBLE
+        ui.lens.visibility = ui.gallery.visibility
+        ui.gallery.isEnabled = idle
+
         if (currentFocus !is EditText) {
             ui.minutes.setText(ShutterTimes.minutesPart(timeNs))
             ui.seconds.setText(ShutterTimes.secondsPart(timeNs))
             ui.everySeconds.setText(BigDecimal.valueOf(everyNs, 9).stripTrailingZeros().toPlainString())
-            ui.forMinutes.setText(lapseNs?.let(ShutterTimes::minutesPart).orEmpty())
-            ui.forSeconds.setText(lapseNs?.let(ShutterTimes::secondsPart).orEmpty())
+            ui.forMinutes.setText(ShutterTimes.minutesPart(lapseNs))
+            ui.forSeconds.setText(ShutterTimes.secondsPart(lapseNs))
         }
-        ui.tilt.mark(tilt.label, tilt != TiltWidth.OFF)
-        ui.tilt.isEnabled = idle
-        ui.tiltOverlay.mark(tiltCentre, tilt)
         val stops = isoStops
         ui.isoBar.max = stops.lastIndex
         ui.isoBar.progress = manualIso?.let { iso -> stops.indices.minBy { abs((stops[it] ?: 0) - iso) } } ?: 0
+        val fixed = listOf(
+            ui.timer, ui.focus, ui.tilt, ui.isoBar, ui.eachBar, ui.runOpen, ui.runSet,
+            ui.minutes, ui.seconds, ui.everySeconds, ui.forMinutes, ui.forSeconds,
+        ) + (looks + outputs + tabs).map { it.first }
+        for (control in fixed) control.isEnabled = idle
+        ui.stabiliser.isEnabled = idle && current?.hasStabiliser == true
         ui.isoValue.text = manualIso?.toString() ?: "Auto"
-        ui.eachRow.visibility = if (output == Output.PHOTO) View.GONE else View.VISIBLE
         ui.eachBar.progress = ShutterTimes.perVideoFrame.indices.minBy { abs(ShutterTimes.perVideoFrame[it] - eachNs) }
         ui.eachValue.text = ShutterTimes.label(eachNs)
-        ui.output.mark("Save: ${output.label}", output != Output.PHOTO)
-        ui.blend.mark("Blend: ${blend.label}", false)
-        ui.timer.mark(if (timerSeconds == 0) "Timer: off" else "Timer: $timerSeconds s", timerSeconds > 0)
-        for (control in listOf(ui.minutes, ui.seconds, ui.everySeconds, ui.forMinutes, ui.forSeconds, ui.isoBar, ui.eachBar, ui.output, ui.blend, ui.timer)) control.isEnabled = idle
+        for ((button, value) in looks) button.isSelected = blend == value
+        for ((button, value) in outputs) button.isSelected = output == value
+        for ((tab, value) in tabs) tab.isSelected = mode == value
+        ui.runOpen.isSelected = !lapseEnds
+        ui.runSet.isSelected = lapseEnds
 
-        ui.gallery.isEnabled = idle
-        ui.modePhoto.mark(getString(R.string.photo), mode == Mode.PHOTO)
-        ui.modeLong.mark(getString(R.string.long_exposure), long)
-        ui.modeLapse.mark(getString(R.string.time_lapse), mode == Mode.LAPSE)
-        ui.shutter.isActivated = phase == Phase.EXPOSING || phase == Phase.COUNTDOWN
+        ui.shutter.isActivated = busy
+        ui.shutter.isSelected = wantsVideo
         ui.shutter.isEnabled = when (phase) {
             Phase.IDLE -> ready
             Phase.SAVING -> false
@@ -563,43 +604,47 @@ class MainActivity : Activity(), CameraController.Events {
         renderPlan()
     }
 
+    /** One line on what the shutter will do with these settings. */
     private fun renderPlan() {
+        if (mode == Mode.PHOTO) return
+        if (tooShort()) return explain(shortHint(), true)
         if (mode == Mode.LAPSE) {
-            val lapse = Lapse(everyNs, lapseNs)
-            val clip = lapse.clip
-            val length = when {
-                lapseTooShort() -> "Too short for a video. Raise For or lower Every"
-                lapse.totalNs == null -> String.format(Locale.US, "Runs until you stop it. 10 min makes a %.1f s video", 600 / lapse.speed)
-                else -> String.format(Locale.US, "%.1f s video, %d frames", clip.lengthNs / 1e9, clip.videoFrames)
-            }
-            ui.lapseText.text = String.format(Locale.US, "Plays %.0fx faster than life\n%s", lapse.speed, length)
+            val lapse = lapse()
+            val length = if (lapseEnds) String.format(Locale.US, "%.1f s video", lapse.clip.lengthNs / 1e9)
+            else String.format(Locale.US, "10 min makes a %.0f s video", 600 / lapse.speed)
+            return explain(String.format(Locale.US, "Plays %.0fx faster. %s", lapse.speed, length), false)
         }
-        if (mode != Mode.LONG) return
-        val plan = plan() ?: return
-        val how = if (plan.stacked) {
-            "About ${plan.frames} frames of ${ShutterTimes.label(plan.frameNs)}, ISO ${plan.iso}"
-        } else {
-            "One exposure of ${ShutterTimes.label(plan.frameNs)}, ISO ${plan.iso}"
+        val plan = plan() ?: return explain("", false)
+        val clip = clip()
+        val what = when {
+            clip != null -> String.format(Locale.US, "%.1f s video", clip.lengthNs / 1e9)
+            plan.stacked -> "${plan.frames} frames of ${ShutterTimes.label(plan.frameNs)}"
+            else -> "One ${ShutterTimes.label(plan.frameNs)} frame"
         }
-        val ev = plan.evOffset
+        val ev = plan.evOffset ?: 0.0
         val light = when {
-            ev == null -> "No light reading yet"
             ev > 0.5 -> String.format(Locale.US, "%.1f stops too bright", ev)
             ev < -0.5 -> String.format(Locale.US, "%.1f stops too dark", -ev)
-            else -> "Brightness matches the meter"
+            else -> "light is good"
         }
-        val clip = clip()
-        ui.planText.text = when {
-            clip == null -> "$how\n$light"
-            tooShort() -> "Too short for a video\nRaise Time or lower Each"
-            else -> String.format(Locale.US, "%.1f s video, %d video frames\nISO %d. %s",
-                clip.lengthNs / 1e9, clip.videoFrames, plan.iso, light)
-        }
+        explain("$what, ISO ${plan.iso}, $light", abs(ev) > 0.5)
     }
 
-    private fun android.widget.Button.mark(label: String, on: Boolean) {
-        text = label
-        setTextColor(getColor(if (on) R.color.accent else android.R.color.white))
+    private fun explain(text: String, warn: Boolean) {
+        ui.planText.text = text
+        ui.planText.setTextColor(getColor(if (warn) R.color.warning else android.R.color.white))
+    }
+
+    private fun View.showIf(show: Boolean) {
+        visibility = if (show) View.VISIBLE else View.GONE
+    }
+
+    /** The name in white, and the value under it, lit if it is not the usual one. */
+    private fun Button.show(name: String, value: String, lit: Boolean) {
+        val words = SpannableString("$name\n$value")
+        val colour = getColor(if (lit) R.color.accent else R.color.quiet)
+        words.setSpan(ForegroundColorSpan(colour), name.length + 1, words.length, 0)
+        text = words
     }
 
     private companion object {
