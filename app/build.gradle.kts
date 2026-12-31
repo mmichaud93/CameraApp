@@ -12,8 +12,8 @@ android {
         applicationId = "com.cameraapp"
         minSdk = 30 // CONTROL_ZOOM_RATIO arrived in API 30
         targetSdk = 36
-        versionCode = 12
-        versionName = "0.7.1"
+        versionCode = 13
+        versionName = "0.8.0"
     }
 
     compileOptions {

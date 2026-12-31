@@ -33,6 +33,7 @@ import android.view.inputmethod.InputMethodManager
 import android.widget.Button
 import android.widget.EditText
 import android.widget.FrameLayout
+import android.widget.LinearLayout
 import android.widget.PopupMenu
 import android.widget.SeekBar
 import com.cameraapp.databinding.ActivityMainBinding
@@ -155,6 +156,8 @@ class MainActivity : Activity(), CameraController.Events {
         val match = ViewGroup.LayoutParams.MATCH_PARENT
         val wrap = ViewGroup.LayoutParams.WRAP_CONTENT
         val tabsHeight = ui.tabs.layoutParams.height
+        val zoomHeight = ui.zoomRow.layoutParams.height
+        arrangeLooks(sideways)
         if (sideways) {
             val room = ui.root.width - ui.root.paddingLeft - ui.root.paddingRight - ui.preview.width
             val width = room.coerceIn(dp(250), dp(290))
@@ -162,6 +165,7 @@ class MainActivity : Activity(), CameraController.Events {
             ui.stage.place(wrap, match, Gravity.START, left = maxOf(0, (room - width) / 2))
             ui.tabs.place(width, tabsHeight, Gravity.TOP or Gravity.END)
             ui.panel.place(width, wrap, Gravity.TOP or Gravity.END, top = tabsHeight)
+            ui.zoomRow.place(width, zoomHeight, Gravity.BOTTOM or Gravity.END)
         } else {
             val height = ui.root.height - ui.root.paddingTop - ui.root.paddingBottom
             val below = tabsHeight + ui.preview.height
@@ -169,10 +173,28 @@ class MainActivity : Activity(), CameraController.Events {
             ui.stage.place(match, wrap, Gravity.TOP, top = tabsHeight)
             ui.tabs.place(match, tabsHeight, Gravity.TOP)
             // On a short screen the settings go over the picture sooner than off the edge.
-            ui.panel.place(match, wrap, Gravity.TOP, top = maxOf(0, minOf(below, height - ui.panel.height)))
+            ui.panel.place(match, wrap, Gravity.TOP, top = maxOf(0, minOf(below, height - zoomHeight - ui.panel.height)))
+            ui.zoomRow.place(match, zoomHeight, Gravity.BOTTOM)
         }
         @Suppress("DEPRECATION")
         ui.preview.turn(windowManager.defaultDisplay.rotation)
+    }
+
+    /** Blend and Save as share a row upright, to leave room for the zoom under them. */
+    private fun arrangeLooks(sideways: Boolean) {
+        val direction = if (sideways) LinearLayout.VERTICAL else LinearLayout.HORIZONTAL
+        if (ui.looks.orientation == direction) return
+        ui.looks.orientation = direction
+        for (i in 0 until ui.looks.childCount) ui.looks.getChildAt(i).updateParams {
+            this.width = if (sideways) ViewGroup.LayoutParams.MATCH_PARENT else 0
+            weight = if (sideways) 0f else 10f + 2 * i // the second has longer words
+        }
+        ui.outputLabel.updateParams { this.width = dp(if (sideways) 72 else 60) }
+        ui.outputLabel.setPadding(if (sideways) 0 else dp(12), 0, 0, 0)
+    }
+
+    private fun View.updateParams(change: LinearLayout.LayoutParams.() -> Unit) {
+        layoutParams = (layoutParams as LinearLayout.LayoutParams).apply(change)
     }
 
     private fun dp(value: Int) = (value * resources.displayMetrics.density).toInt()
@@ -648,8 +670,8 @@ class MainActivity : Activity(), CameraController.Events {
         ui.zoomValue.text = String.format(Locale.US, "%.2fx", zoom)
         ui.zoomBar.progress = current?.zoom?.stepFor(zoom) ?: 0
         ui.zoomBar.isEnabled = idle && !zoomLocked
-        ui.zoomLock.text = if (zoomLocked) "Zoom locked" else "Lock zoom"
-        ui.zoomLock.isSelected = zoomLocked
+        ui.zoomLock.setImageResource(if (zoomLocked) R.drawable.ic_lock else R.drawable.ic_lock_open)
+        ui.zoomLock.contentDescription = getString(if (zoomLocked) R.string.unlock_zoom else R.string.lock_zoom)
 
         val now = settings()
         val inUse = presets.all.firstOrNull { it.settings.matches(now) }

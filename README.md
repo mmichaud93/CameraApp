@@ -2,9 +2,9 @@
 
 An Android camera for people who want control. Needs Android 11 or later.
 
-The modes are at the top of the screen. The bar over the picture holds what applies in every mode: gallery, presets, timer, focus, steady, tilt-shift and lens. Zoom and shutter float over the bottom of the picture. The settings of the mode you are in sit off the picture. While the camera records, all but the shutter goes away.
+The modes are at the top of the screen. The bar over the picture holds what applies in every mode: gallery, presets, timer, focus, steady, tilt-shift and lens. The shutter floats over the bottom of the picture. The settings of the mode you are in sit off the picture, with the zoom under them. While the camera records, all but the shutter goes away.
 
-- **Zoom that holds.** The zoom stays where you set it. Video stabilisation and auto framing, which move the crop, are off. "Lock zoom" ignores stray pinches. Tap the number to go back to 1x. "Steady" turns on the lens's own stabiliser for handheld shots.
+- **Zoom that holds.** The zoom stays where you set it. Video stabilisation and auto framing, which move the crop, are off. The padlock beside the zoom bar makes the app ignore stray pinches. Tap the number to go back to 1x. "Steady" turns on the lens's own stabiliser for handheld shots.
 - **Long exposure.** Type a time from 0.001 s to 60 min, and set an ISO and a blend. When the time is past what the sensor allows, or the scene is too bright, the app takes many frames and merges them.
   - *Smooth* averages: water, clouds, crowds.
   - *Trails* keeps the brightest value: car lights, stars.
