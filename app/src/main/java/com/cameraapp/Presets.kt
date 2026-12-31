@@ -24,6 +24,8 @@ data class Settings(
     val everyNs: Long = 2 * SECOND,
     /** Null runs until stopped. */
     val lapseNs: Long? = null,
+    /** For manual focus, in parts of a metre. */
+    val distance: Float = 0f,
 ) {
     /** Resets what this mode does not use, so that loading a preset leaves other modes alone. */
     fun trimmed(): Settings {
@@ -35,8 +37,7 @@ data class Settings(
         if (mode != Mode.LONG || output == Output.PHOTO) kept = kept.copy(eachNs = plain.eachNs)
         if (mode != Mode.LAPSE) kept = kept.copy(everyNs = plain.everyNs, lapseNs = null)
         if (tilt == TiltWidth.OFF) kept = kept.copy(tiltCentre = plain.tiltCentre)
-        // A held distance is lost when the camera closes.
-        if (focus == Focus.HOLD) kept = kept.copy(focus = Focus.AUTO)
+        if (focus != Focus.MANUAL) kept = kept.copy(distance = plain.distance)
         return kept
     }
 
@@ -61,6 +62,7 @@ data class Settings(
             }
         }
         if (focus == Focus.FAR) add("focus far")
+        if (focus == Focus.MANUAL) add("focus ${FocusScale.label(distance).lowercase()}")
         if (stabilise) add("steady")
         if (timerSeconds > 0) add("${timerSeconds}s timer")
         if (tilt != TiltWidth.OFF) add("tilt-shift")
@@ -69,6 +71,7 @@ data class Settings(
 
     fun toJson(): JSONObject = JSONObject()
         .put("mode", mode.name).put("zoom", zoom?.toDouble()).put("focus", focus.name)
+        .put("distance", distance.toDouble())
         .put("stabilise", stabilise).put("timer", timerSeconds)
         .put("tilt", tilt.name).put("tiltCentre", tiltCentre.toDouble())
         .put("time", timeNs).put("iso", iso).put("blend", blend.name)
@@ -85,6 +88,7 @@ data class Settings(
                 mode = json.pick("mode", plain.mode),
                 zoom = if (json.isNull("zoom")) null else json.getDouble("zoom").toFloat(),
                 focus = json.pick("focus", plain.focus),
+                distance = json.optDouble("distance", 0.0).toFloat(),
                 stabilise = json.optBoolean("stabilise"),
                 timerSeconds = json.optInt("timer"),
                 tilt = json.pick("tilt", plain.tilt),

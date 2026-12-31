@@ -19,7 +19,11 @@
         android:layout_height="wrap_content"
         android:background="@color/panel"
         android:gravity="center_vertical">
-        <Button android:id="@+id/back" style="@style/BarButton" android:text="@string/back" />
+        <ImageButton
+            android:id="@+id/back"
+            style="@style/IconButton"
+            android:contentDescription="@string/back"
+            android:src="@drawable/ic_back" />
         <TextView
             android:id="@+id/title"
             android:layout_width="0dp"
@@ -28,12 +32,45 @@
             android:gravity="center"
             android:textColor="@android:color/white"
             android:textSize="14sp" />
-        <Button android:id="@+id/share" style="@style/BarButton" android:text="@string/share" />
-        <!-- Far enough apart that a slip does not delete. -->
-        <Button
+        <ImageButton
+            android:id="@+id/share"
+            style="@style/IconButton"
+            android:contentDescription="@string/share"
+            android:src="@drawable/ic_share" />
+        <ImageButton
             android:id="@+id/delete"
-            style="@style/BarButton"
-            android:layout_marginStart="40dp"
-            android:text="@string/delete" />
+            style="@style/IconButton"
+            android:layout_marginStart="8dp"
+            android:contentDescription="@string/delete"
+            android:src="@drawable/ic_trash" />
+    </LinearLayout>
+    <!-- For videos. Shows and hides with the bar above. -->
+    <LinearLayout
+        android:id="@+id/controls"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_gravity="bottom"
+        android:background="@color/panel"
+        android:gravity="center_vertical"
+        android:visibility="gone">
+        <ImageButton
+            android:id="@+id/play"
+            style="@style/IconButton"
+            android:contentDescription="@string/pause"
+            android:src="@drawable/ic_pause" />
+        <SeekBar
+            android:id="@+id/place"
+            android:layout_width="0dp"
+            android:layout_height="48dp"
+            android:layout_weight="1"
+            android:contentDescription="@string/position" />
+        <TextView
+            android:id="@+id/clock"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:paddingStart="4dp"
+            android:paddingEnd="16dp"
+            android:textColor="@android:color/white"
+            android:textSize="14sp" />
     </LinearLayout>
 </FrameLayout>

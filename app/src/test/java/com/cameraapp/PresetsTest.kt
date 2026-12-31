@@ -25,6 +25,14 @@ class PresetsTest {
         assertEquals(600 * second, list().all[0].settings.lapseNs)
     }
 
+    @Test fun `manual focus keeps its distance, and other focus ignores it`() {
+        val close = Settings(focus = Focus.MANUAL, distance = 3.3f)
+        list().save("Close up", close)
+        assertEquals(close, list().find("Close up")!!.settings)
+        assertFalse(close.matches(close.copy(distance = 1f)))
+        assertTrue(Settings().matches(Settings(distance = 1f)))
+    }
+
     @Test fun `built-in presets survive storage too`() {
         for (preset in PresetList.readyMade) {
             list().save(preset.name, preset.settings)

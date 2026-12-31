@@ -60,6 +60,9 @@ class MainActivity : Activity(), CameraController.Events {
     private var zoomLocked = false
     private var stabilise = false
     private var focus = Focus.AUTO
+
+    /** Where manual focus sits, in parts of a metre. */
+    private var distance = 0f
     private var blend = Blend.SMOOTH
     private var output = Output.PHOTO
     private var eachNs = 1_000_000_000L
@@ -152,11 +155,12 @@ class MainActivity : Activity(), CameraController.Events {
      * and at the right the modes with the settings under them.
      */
     private fun arrange() {
+        // The settings are away while the camera works; the picture must not jump into their room.
+        if (phase == Phase.EXPOSING || phase == Phase.COUNTDOWN) return
         val sideways = resources.configuration.orientation == Configuration.ORIENTATION_LANDSCAPE
         val match = ViewGroup.LayoutParams.MATCH_PARENT
         val wrap = ViewGroup.LayoutParams.WRAP_CONTENT
         val tabsHeight = ui.tabs.layoutParams.height
-        val zoomHeight = ui.zoomRow.layoutParams.height
         arrangeLooks(sideways)
         if (sideways) {
             val room = ui.root.width - ui.root.paddingLeft - ui.root.paddingRight - ui.preview.width
@@ -165,16 +169,19 @@ class MainActivity : Activity(), CameraController.Events {
             ui.stage.place(wrap, match, Gravity.START, left = maxOf(0, (room - width) / 2))
             ui.tabs.place(width, tabsHeight, Gravity.TOP or Gravity.END)
             ui.panel.place(width, wrap, Gravity.TOP or Gravity.END, top = tabsHeight)
-            ui.zoomRow.place(width, zoomHeight, Gravity.BOTTOM or Gravity.END)
+            ui.lensRows.place(width, wrap, Gravity.BOTTOM or Gravity.END)
         } else {
             val height = ui.root.height - ui.root.paddingTop - ui.root.paddingBottom
-            val below = tabsHeight + ui.preview.height
-            ui.preview.place(match, wrap)
-            ui.stage.place(match, wrap, Gravity.TOP, top = tabsHeight)
+            val settings = if (ui.panel.visibility == View.VISIBLE) ui.panel.height else 0
+            // With every setting in view the full picture may not fit, so make it smaller.
+            val room = height - tabsHeight - ui.lensRows.height - settings
+            val full = (ui.root.width - ui.root.paddingLeft - ui.root.paddingRight) * 4 / 3
+            val picture = if (room in 1 until full) maxOf(room, full / 2) else full
+            ui.preview.place(match, picture)
+            ui.stage.place(wrap, wrap, Gravity.TOP or Gravity.CENTER_HORIZONTAL, top = tabsHeight)
             ui.tabs.place(match, tabsHeight, Gravity.TOP)
-            // On a short screen the settings go over the picture sooner than off the edge.
-            ui.panel.place(match, wrap, Gravity.TOP, top = maxOf(0, minOf(below, height - zoomHeight - ui.panel.height)))
-            ui.zoomRow.place(match, zoomHeight, Gravity.BOTTOM)
+            ui.panel.place(match, wrap, Gravity.TOP, top = tabsHeight + picture)
+            ui.lensRows.place(match, wrap, Gravity.BOTTOM)
         }
         @Suppress("DEPRECATION")
         ui.preview.turn(windowManager.defaultDisplay.rotation)
@@ -214,7 +221,12 @@ class MainActivity : Activity(), CameraController.Events {
         lapseEnds = prefs.getBoolean("lapseEnds", false)
         tilt = TiltWidth.entries.getOrElse(prefs.getInt("tilt", 0)) { TiltWidth.OFF }
         tiltCentre = prefs.getFloat("tiltCentre", tiltCentre)
-        focus = if (prefs.getBoolean("focusFar", false)) Focus.FAR else Focus.AUTO
+        distance = prefs.getFloat("distance", 0f)
+        focus = when {
+            prefs.getBoolean("focusManual", false) -> Focus.MANUAL
+            prefs.getBoolean("focusFar", false) -> Focus.FAR
+            else -> Focus.AUTO
+        }
         stabilise = prefs.getBoolean("stabilise", false)
         blend = Blend.entries.getOrElse(prefs.getInt("blend", 0)) { Blend.SMOOTH }
         output = Output.entries.getOrElse(prefs.getInt("output", 0)) { Output.PHOTO }
@@ -232,6 +244,8 @@ class MainActivity : Activity(), CameraController.Events {
         .putInt("tilt", tilt.ordinal)
         .putFloat("tiltCentre", tiltCentre)
         .putBoolean("focusFar", focus == Focus.FAR)
+        .putBoolean("focusManual", focus == Focus.MANUAL)
+        .putFloat("distance", distance)
         .putBoolean("stabilise", stabilise)
         .putInt("blend", blend.ordinal)
         .putInt("output", output.ordinal)
@@ -277,7 +291,16 @@ class MainActivity : Activity(), CameraController.Events {
         }
         ui.focus.setOnClickListener {
             focus = Focus.entries[(focus.ordinal + 1) % Focus.entries.size]
-            camera.setFocus(focus)
+            if (focus == Focus.MANUAL && lens?.nearest == 0f) focus = Focus.FAR
+            // Start from where the autofocus had it.
+            if (focus == Focus.MANUAL) distance = camera.lastDistance ?: distance
+            camera.setFocus(focus, distance)
+            render()
+        }
+        ui.focusBar.max = FocusScale.STEPS
+        ui.focusBar.onSlide { step ->
+            distance = FocusScale(lens?.nearest ?: 0f).distanceAt(step)
+            camera.setFocus(focus, distance)
             render()
         }
         ui.lens.setOnClickListener {
@@ -411,7 +434,7 @@ class MainActivity : Activity(), CameraController.Events {
 
     private fun settings() = Settings(
         mode, zoom, focus, stabilise, timers.getValue(mode), tilt, tiltCentre, timeNs, manualIso, blend, output, eachNs,
-        everyNs, if (lapseEnds) lapseNs else null,
+        everyNs, if (lapseEnds) lapseNs else null, distance,
     )
 
     private fun use(preset: Preset) {
@@ -420,6 +443,7 @@ class MainActivity : Activity(), CameraController.Events {
         if (wanted.mode == Mode.LONG && lens?.limits == null) return finish("This lens gives apps no control of the shutter")
         mode = wanted.mode
         focus = wanted.focus
+        if (focus == Focus.MANUAL) distance = wanted.distance
         stabilise = wanted.stabilise
         timers[mode] = wanted.timerSeconds
         tilt = wanted.tilt
@@ -439,7 +463,7 @@ class MainActivity : Activity(), CameraController.Events {
         }
         camera.setZoom(zoom)
         camera.setStabilise(stabilise)
-        camera.setFocus(focus)
+        camera.setFocus(focus, distance)
         ready = false
         camera.setMode(mode, wantsVideo)
         finish("Loaded ${preset.name}")
@@ -638,11 +662,9 @@ class MainActivity : Activity(), CameraController.Events {
         val current = lens ?: return say("This phone has no camera this app can use")
         if (current.limits == null && mode == Mode.LONG) mode = Mode.PHOTO
         zoom = current.zoom.clamp(zoom)
-        // The held distance is lost when the camera closes, so go back to auto.
-        if (focus == Focus.HOLD) focus = Focus.AUTO
         opened = true
         ui.status.visibility = View.GONE
-        camera.open(current, texture, mode, wantsVideo, zoom, stabilise, focus)
+        camera.open(current, texture, mode, wantsVideo, zoom, stabilise, focus, distance)
         render()
     }
 
@@ -688,7 +710,12 @@ class MainActivity : Activity(), CameraController.Events {
         val busy = phase == Phase.EXPOSING || phase == Phase.COUNTDOWN
         ui.options.showIf(!busy)
         ui.tabs.showIf(!busy)
-        ui.zoomRow.showIf(!busy)
+        ui.lensRows.showIf(!busy)
+        val byHand = focus == Focus.MANUAL && (current == null || current.nearest > 0f)
+        ui.focusRow.showIf(byHand)
+        ui.focusBar.isEnabled = idle
+        ui.focusBar.progress = FocusScale(current?.nearest ?: 0f).stepFor(distance)
+        ui.focusValue.text = FocusScale.label(distance)
         ui.panel.showIf(!busy && mode != Mode.PHOTO)
         ui.longPanel.showIf(long)
         ui.lapsePanel.showIf(mode == Mode.LAPSE)

@@ -7,7 +7,11 @@
         android:layout_width="match_parent"
         android:layout_height="48dp"
         android:gravity="center_vertical">
-        <Button android:id="@+id/back" style="@style/BarButton" android:text="@string/back_to_camera" />
+        <ImageButton
+            android:id="@+id/back"
+            style="@style/IconButton"
+            android:contentDescription="@string/back_to_camera"
+            android:src="@drawable/ic_back" />
         <TextView
             android:id="@+id/title"
             android:layout_width="0dp"
@@ -16,7 +20,12 @@
             android:gravity="center"
             android:textColor="@android:color/white"
             android:textSize="15sp" />
-        <Button android:id="@+id/delete" style="@style/BarButton" android:text="@string/delete" />
+        <!-- Leaves its room when hidden, so that the title stays in the middle. -->
+        <ImageButton
+            android:id="@+id/delete"
+            style="@style/IconButton"
+            android:contentDescription="@string/delete"
+            android:src="@drawable/ic_trash" />
     </LinearLayout>
     <FrameLayout
         android:layout_width="match_parent"

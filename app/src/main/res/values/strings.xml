@@ -8,6 +8,7 @@
     <string name="iso">ISO</string>
     <string name="photo">Photo</string>
     <string name="long_exposure">Long exposure</string>
+    <string name="focus">Focus</string>
     <string name="zoom">Zoom</string>
     <string name="time_lapse">Time-lapse</string>
     <string name="every">Every</string>
@@ -31,10 +32,13 @@
     <string name="nothing_yet">Nothing taken yet</string>
     <string name="video">Video</string>
     <string name="video_length">%1$d:%2$02d</string>
+    <string name="place_of">%1$s / %2$s</string>
     <string name="share">Share</string>
     <string name="delete">Delete</string>
-    <string name="delete_photo">Delete this photo for good?</string>
-    <string name="delete_video">Delete this video for good?</string>
+    <string name="are_you_sure">Are you sure?</string>
+    <string name="play">Play</string>
+    <string name="pause">Pause</string>
+    <string name="position">Place in the video</string>
     <string name="cannot_open">Cannot open this file</string>
     <string name="cannot_delete">Android will not let this app delete this file</string>
     <string name="presets">Presets</string>
@@ -52,9 +56,5 @@
     <string name="replace_preset">Replace the preset “%1$s”?</string>
     <string name="delete_preset">Delete the preset “%1$s”?</string>
     <string name="save_new_preset">Save New Preset</string>
-    <string name="picked">%1$d picked</string>
-    <plurals name="delete_picked">
-        <item quantity="one">Delete this shot for good?</item>
-        <item quantity="other">Delete these %1$d shots for good?</item>
-    </plurals>
+    <string name="picked">%1$d selected</string>
 </resources>

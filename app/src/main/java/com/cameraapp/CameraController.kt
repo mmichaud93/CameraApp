@@ -33,7 +33,7 @@ import kotlin.math.max
 
 enum class Mode { PHOTO, LONG, LAPSE }
 
-enum class Focus(val label: String) { AUTO("Auto"), HOLD("Held"), FAR("Far") }
+enum class Focus(val label: String) { AUTO("Auto"), MANUAL("Manual"), FAR("Far") }
 
 class Lens(
     val id: String,
@@ -41,6 +41,8 @@ class Lens(
     val facingFront: Boolean,
     val zoom: ZoomScale,
     val hasStabiliser: Boolean,
+    /** The closest it can focus, in parts of a metre; 0 if the focus is fixed. */
+    val nearest: Float,
     val limits: SensorLimits?,
 )
 
@@ -108,8 +110,7 @@ class CameraController(private val context: Context, private val events: Events)
     private var zoom = 1f
     private var stabilise = false
     private var focus = Focus.AUTO
-    private var heldDistance: Float? = null
-    private var lastDistance: Float? = null
+    private var manualDistance = 0f
     private var lastMeterEvent = 0L
     private var exposing = false
 
@@ -122,6 +123,10 @@ class CameraController(private val context: Context, private val events: Events)
 
     /** The buffer size the preview runs at. TextureView overwrites it whenever its own size changes. */
     @Volatile var previewSize: Size? = null
+        private set
+
+    /** Where the lens is focused now, in parts of a metre. */
+    @Volatile var lastDistance: Float? = null
         private set
 
     fun lenses(): List<Lens> {
@@ -141,6 +146,7 @@ class CameraController(private val context: Context, private val events: Events)
                 zoom = ZoomScale(range?.lower ?: 1f, range?.upper ?: 1f),
                 hasStabiliser = CameraMetadata.LENS_OPTICAL_STABILIZATION_MODE_ON in
                     (c.get(Info.LENS_INFO_AVAILABLE_OPTICAL_STABILIZATION) ?: intArrayOf()),
+                nearest = c.get(Info.LENS_INFO_MINIMUM_FOCUS_DISTANCE) ?: 0f,
                 limits = limits(c, abilities),
             )
         }.sortedBy { it.facingFront }
@@ -171,14 +177,18 @@ class CameraController(private val context: Context, private val events: Events)
         return limits
     }
 
-    fun open(lens: Lens, texture: SurfaceTexture, mode: Mode, video: Boolean, zoom: Float, stabilise: Boolean, focus: Focus) =
-        camera.post {
+    fun open(
+        lens: Lens, texture: SurfaceTexture, mode: Mode, video: Boolean, zoom: Float, stabilise: Boolean,
+        focus: Focus, distance: Float,
+    ) = camera.post {
             closeOnCameraThread()
             this.mode = mode
             this.video = video
             this.zoom = zoom
             this.stabilise = stabilise
             this.focus = focus
+            manualDistance = distance
+            lastDistance = null
             val opening = generation
             guard {
                 val c = manager.getCameraCharacteristics(lens.id)
@@ -223,9 +233,10 @@ class CameraController(private val context: Context, private val events: Events)
 
     fun setZoom(value: Float) = camera.post { zoom = value; refresh() }
     fun setStabilise(value: Boolean) = camera.post { stabilise = value; refresh() }
-    fun setFocus(value: Focus) = camera.post {
+    /** [distance] counts only for manual focus. */
+    fun setFocus(value: Focus, distance: Float) = camera.post {
         focus = value
-        heldDistance = if (value == Focus.HOLD) lastDistance else null
+        manualDistance = distance
         refresh()
     }
 
@@ -302,7 +313,7 @@ class CameraController(private val context: Context, private val events: Events)
         if (wanted in optical) set(CaptureRequest.LENS_OPTICAL_STABILIZATION_MODE, wanted)
         when (focus) {
             Focus.AUTO -> focusAuto()
-            Focus.HOLD -> heldDistance?.let { focusAt(it) } ?: focusAuto()
+            Focus.MANUAL -> focusAt(manualDistance)
             Focus.FAR -> focusAt(0f)
         }
     }
@@ -639,7 +650,6 @@ class CameraController(private val context: Context, private val events: Events)
         previewSurface = null
         lastDistance = null
         lensLimits = null
-        heldDistance = null
     }
 
     /** Closes the reader on its own thread: closing it mid-merge would free memory in use. */

@@ -32,14 +32,14 @@ class ScreenTest {
         for (mode in Mode.entries) {
             Robolectric.buildActivity(MainActivity::class.java).use { screen ->
                 screen.get().getPreferences(Context.MODE_PRIVATE).edit()
-                    .putInt("mode", mode.ordinal).putInt("output", 2).putInt("tilt", 2)
+                    .putInt("mode", mode.ordinal).putInt("output", 2).putInt("tilt", 2).putBoolean("focusManual", true)
                     .putBoolean("lapseEnds", true).commit()
                 screen.setup()
                 ShadowLooper.idleMainLooper()
                 val root = screen.get().findViewById<View>(R.id.root)
                 val panel = screen.get().findViewById<View>(R.id.panel)
                 root.saveTo("$name-$mode.png")
-                val zoom = screen.get().findViewById<View>(R.id.zoomRow)
+                val zoom = screen.get().findViewById<View>(R.id.lensRows)
                 val picture = screen.get().findViewById<View>(R.id.stage)
                 assertTrue("$name $mode zoom covers the picture", zoom.top >= picture.bottom || zoom.left >= picture.right)
                 if (mode != Mode.PHOTO) {

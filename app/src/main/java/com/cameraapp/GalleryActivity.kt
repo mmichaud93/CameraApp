@@ -77,16 +77,17 @@ class GalleryActivity : Activity() {
             else onBackInvokedDispatcher.registerOnBackInvokedCallback(OnBackInvokedDispatcher.PRIORITY_DEFAULT, callback)
         }
         picked = next
-        ui.back.setText(if (next == null) R.string.back_to_camera else android.R.string.cancel)
+        ui.back.setImageResource(if (next == null) R.drawable.ic_back else R.drawable.ic_close)
+        ui.back.contentDescription = getString(if (next == null) R.string.back_to_camera else android.R.string.cancel)
         ui.title.text = if (next == null) "" else getString(R.string.picked, next.size)
-        ui.delete.visibility = if (next == null) View.GONE else View.VISIBLE
+        ui.delete.visibility = if (next == null) View.INVISIBLE else View.VISIBLE
         adapter.notifyDataSetChanged()
     }
 
     private fun askToDelete() {
         val doomed = picked?.toList() ?: return
         AlertDialog.Builder(this)
-            .setMessage(resources.getQuantityString(R.plurals.delete_picked, doomed.size, doomed.size))
+            .setMessage(R.string.are_you_sure)
             .setNegativeButton(android.R.string.cancel, null)
             .setPositiveButton(R.string.delete) { _, _ -> delete(doomed) }
             .show()
@@ -157,9 +158,9 @@ fun Window.fillScreen() {
     }
 }
 
-/** Keeps content clear of the system bars and the camera cut-out. */
-fun View.padForBars() = setOnApplyWindowInsetsListener { view, insets ->
+/** Keeps content clear of the system bars and the camera cut-out, but for an edge it does not touch. */
+fun View.padForBars(top: Boolean = true, bottom: Boolean = true) = setOnApplyWindowInsetsListener { view, insets ->
     val safe = insets.getInsets(WindowInsets.Type.systemBars() or WindowInsets.Type.displayCutout())
-    view.setPadding(safe.left, safe.top, safe.right, safe.bottom)
+    view.setPadding(safe.left, if (top) safe.top else 0, safe.right, if (bottom) safe.bottom else 0)
     WindowInsets.CONSUMED
 }

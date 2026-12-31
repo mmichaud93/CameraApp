@@ -256,32 +256,59 @@
             android:textSize="12sp" />
     </LinearLayout>
 
+    <!-- What the lens does, in every mode. Focus shows only when it is manual. -->
     <LinearLayout
-        android:id="@+id/zoomRow"
+        android:id="@+id/lensRows"
         android:layout_width="match_parent"
-        android:layout_height="40dp"
-        android:baselineAligned="false"
-        android:gravity="center_vertical"
-        android:paddingEnd="12dp">
-        <ImageButton
-            android:id="@+id/zoomLock"
-            android:layout_width="48dp"
-            android:layout_height="match_parent"
-            android:background="?android:attr/selectableItemBackgroundBorderless"
-            android:contentDescription="@string/lock_zoom"
-            android:src="@drawable/ic_lock_open" />
-        <SeekBar
-            android:id="@+id/zoomBar"
-            android:layout_width="0dp"
-            android:layout_height="match_parent"
-            android:layout_weight="1"
-            android:contentDescription="@string/zoom" />
-        <TextView
-            android:id="@+id/zoomValue"
-            style="@style/RowValue"
-            android:layout_width="56dp"
-            android:layout_height="match_parent"
-            android:contentDescription="@string/zoom_reset"
-            android:gravity="center_vertical|end" />
+        android:layout_height="wrap_content"
+        android:orientation="vertical">
+
+        <LinearLayout
+            android:id="@+id/focusRow"
+            android:layout_width="match_parent"
+            android:layout_height="36dp"
+            android:baselineAligned="false"
+            android:gravity="center_vertical"
+            android:paddingStart="12dp"
+            android:paddingEnd="12dp"
+            android:visibility="gone">
+            <TextView style="@style/RowLabel" android:layout_width="wrap_content" android:text="@string/focus" />
+            <SeekBar
+                android:id="@+id/focusBar"
+                android:layout_width="0dp"
+                android:layout_height="match_parent"
+                android:layout_weight="1"
+                android:contentDescription="@string/focus" />
+            <TextView android:id="@+id/focusValue" style="@style/RowValue" android:layout_width="56dp" />
+        </LinearLayout>
+
+        <LinearLayout
+            android:id="@+id/zoomRow"
+            android:layout_width="match_parent"
+            android:layout_height="40dp"
+            android:baselineAligned="false"
+            android:gravity="center_vertical"
+            android:paddingEnd="12dp">
+            <ImageButton
+                android:id="@+id/zoomLock"
+                android:layout_width="48dp"
+                android:layout_height="match_parent"
+                android:background="?android:attr/selectableItemBackgroundBorderless"
+                android:contentDescription="@string/lock_zoom"
+                android:src="@drawable/ic_lock_open" />
+            <SeekBar
+                android:id="@+id/zoomBar"
+                android:layout_width="0dp"
+                android:layout_height="match_parent"
+                android:layout_weight="1"
+                android:contentDescription="@string/zoom" />
+            <TextView
+                android:id="@+id/zoomValue"
+                style="@style/RowValue"
+                android:layout_width="56dp"
+                android:layout_height="match_parent"
+                android:contentDescription="@string/zoom_reset"
+                android:gravity="center_vertical|end" />
+        </LinearLayout>
     </LinearLayout>
 </FrameLayout>

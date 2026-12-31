@@ -9,7 +9,7 @@ import android.os.Bundle
 import android.view.GestureDetector
 import android.view.MotionEvent
 import android.view.View
-import android.widget.MediaController
+import android.widget.SeekBar
 import android.widget.Toast
 import com.cameraapp.databinding.ActivityViewerBinding
 import java.io.IOException
@@ -27,17 +27,33 @@ class ViewerActivity : Activity() {
     private val loader = Executors.newSingleThreadExecutor()
     private var shots = emptyList<Shot>()
     private var index = -1
+    private var barsShown = true
+
+    /** True while a finger that came down on a bar stays down: its moves are not swipes. */
+    private var onBars = false
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         ui = ActivityViewerBinding.inflate(layoutInflater)
         setContentView(ui.root)
         window.fillScreen()
-        ui.bar.padForBars() // Only the bar: the picture may use the whole screen.
+        // Only the bars: the picture may use the whole screen.
+        ui.bar.padForBars(bottom = false)
+        ui.controls.padForBars(top = false)
         ui.back.setOnClickListener { finish() }
         ui.share.setOnClickListener { share() }
         ui.delete.setOnClickListener { askToDelete() }
-        ui.video.setMediaController(MediaController(this).apply { setAnchorView(ui.video) })
+        ui.play.setOnClickListener {
+            if (ui.video.isPlaying) ui.video.pause() else ui.video.start()
+            showPlace()
+        }
+        ui.place.setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
+            override fun onProgressChanged(bar: SeekBar, value: Int, fromUser: Boolean) {
+                if (fromUser) ui.video.seekTo(value)
+            }
+            override fun onStartTrackingTouch(bar: SeekBar) = Unit
+            override fun onStopTrackingTouch(bar: SeekBar) = Unit
+        })
         ui.video.setOnPreparedListener { it.isLooping = true }
         ui.video.setOnErrorListener { _, _, _ -> say(R.string.cannot_open); true }
         swipe = GestureDetector(this, object : GestureDetector.SimpleOnGestureListener() {
@@ -50,8 +66,7 @@ class ViewerActivity : Activity() {
             }
 
             override fun onSingleTapConfirmed(e: MotionEvent): Boolean {
-                val onBar = ui.bar.visibility == View.VISIBLE && e.y < ui.bar.height
-                if (!onBar) ui.bar.visibility = if (ui.bar.visibility == View.VISIBLE) View.GONE else View.VISIBLE
+                showBars(!barsShown)
                 return true
             }
         })
@@ -78,15 +93,59 @@ class ViewerActivity : Activity() {
     }
 
     override fun dispatchTouchEvent(event: MotionEvent): Boolean {
+        if (event.actionMasked == MotionEvent.ACTION_DOWN) {
+            onBars = barsShown && (event.y < ui.bar.bottom || ui.controls.visibility == View.VISIBLE && event.y > ui.controls.top)
+        }
+        if (onBars) return super.dispatchTouchEvent(event)
         // Two fingers mean a pinch, never a swipe.
         if (event.pointerCount == 1) swipe.onTouchEvent(event)
         else swipe.onTouchEvent(MotionEvent.obtain(event).apply { action = MotionEvent.ACTION_CANCEL })
         return super.dispatchTouchEvent(event)
     }
 
+    override fun onPause() {
+        ui.root.removeCallbacks(tick)
+        super.onPause()
+    }
+
+    override fun onResume() {
+        super.onResume()
+        ui.root.post(tick)
+    }
+
+    /** Shows or hides both bars as one. Photos have only the top one. */
+    private fun showBars(show: Boolean) {
+        barsShown = show
+        ui.bar.visibility = if (show) View.VISIBLE else View.GONE
+        val isVideo = shots.getOrNull(index)?.isVideo == true
+        ui.controls.visibility = if (show && isVideo) View.VISIBLE else View.GONE
+        showPlace()
+    }
+
+    private val tick = object : Runnable {
+        override fun run() {
+            showPlace()
+            ui.root.postDelayed(this, 200)
+        }
+    }
+
+    private fun showPlace() {
+        if (ui.controls.visibility != View.VISIBLE) return
+        val playing = ui.video.isPlaying
+        ui.play.setImageResource(if (playing) R.drawable.ic_pause else R.drawable.ic_play)
+        ui.play.contentDescription = getString(if (playing) R.string.pause else R.string.play)
+        val length = maxOf(0, ui.video.duration) // -1 until the video is ready.
+        ui.place.max = length
+        if (!ui.place.isPressed) ui.place.progress = ui.video.currentPosition
+        ui.clock.text = getString(R.string.place_of, time(ui.place.progress), time(length))
+    }
+
+    private fun time(ms: Int) = getString(R.string.video_length, ms / 60_000, ms / 1000 % 60)
+
     private fun show(at: Int) {
         val shot = shots.getOrNull(at) ?: return
         index = at
+        showBars(barsShown)
         NewShots(applicationContext).seen(listOf(shot.uri))
         ui.title.text = DateFormat.getDateTimeInstance(DateFormat.MEDIUM, DateFormat.SHORT).format(Date(shot.takenAt * 1000))
         ui.video.stopPlayback()
@@ -127,7 +186,7 @@ class ViewerActivity : Activity() {
     private fun askToDelete() {
         val shot = shots.getOrNull(index) ?: return
         AlertDialog.Builder(this)
-            .setMessage(if (shot.isVideo) R.string.delete_video else R.string.delete_photo)
+            .setMessage(R.string.are_you_sure)
             .setNegativeButton(android.R.string.cancel, null)
             .setPositiveButton(R.string.delete) { _, _ -> delete(shot) }
             .show()
