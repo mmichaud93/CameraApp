@@ -8,6 +8,7 @@ import android.view.Gravity
 import android.view.View
 import android.view.WindowManager
 import android.view.inputmethod.EditorInfo
+import android.widget.Button
 import android.widget.EditText
 import android.widget.LinearLayout
 import android.widget.PopupMenu
@@ -86,30 +87,37 @@ class PresetDialogs(
             imeOptions = EditorInfo.IME_ACTION_DONE or EditorInfo.IME_FLAG_NO_EXTRACT_UI
         }
         val gap = (20 * activity.resources.displayMetrics.density).toInt()
-        // A plain heading, as the usual dialog title leaves no room over the keyboard in landscape.
         val heading = TextView(activity).apply {
             setText(if (preset == null) R.string.save_new_preset else R.string.rename)
             setTextColor(activity.getColor(android.R.color.white))
             textSize = 18f
         }
+        val cancel = barButton(android.R.string.cancel)
+        val save = barButton(R.string.save)
+        // The buttons share the heading's row, as a row of their own would squash the box over the
+        // keyboard in landscape.
+        val top = LinearLayout(activity).apply {
+            gravity = Gravity.CENTER_VERTICAL
+            addView(heading, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
+            addView(cancel)
+            addView(save)
+        }
         val content = LinearLayout(activity).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(gap, gap / 2, gap, 0)
-            addView(heading)
+            setPadding(gap, gap / 5, gap / 2, gap / 2)
+            addView(top)
             addView(box, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, gap * 12 / 5))
         }
         val dialog = AlertDialog.Builder(activity)
             .setView(content)
-            .setNegativeButton(android.R.string.cancel, null)
-            .setPositiveButton(R.string.save, null)
             .create()
         dialog.window?.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_STATE_VISIBLE)
         dialog.show()
         open = dialog
         box.requestFocus()
-        box.setOnEditorActionListener { _, _, _ -> dialog.getButton(AlertDialog.BUTTON_POSITIVE).performClick() }
-        // Set here, not in the builder, so that a bad name keeps the dialog open.
-        dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
+        box.setOnEditorActionListener { _, _, _ -> save.performClick() }
+        cancel.setOnClickListener { close() }
+        save.setOnClickListener {
             val name = box.text.toString().trim()
             val taken = presets.find(name)
             when {
@@ -121,6 +129,11 @@ class PresetDialogs(
                 else -> save(name)
             }
         }
+    }
+
+    private fun barButton(words: Int) = Button(activity, null, 0, R.style.BarButton).apply {
+        setText(words)
+        setTextColor(activity.getColor(R.color.accent))
     }
 
     private fun save(name: String) {
