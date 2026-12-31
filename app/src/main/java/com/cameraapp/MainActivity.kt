@@ -594,7 +594,12 @@ class MainActivity : Activity(), CameraController.Events {
 
     // Drawing
 
+    private val storeSoon = Runnable { store() }
+
     private fun render() {
+        // Leaving the app stores too, but an update or a crash gives no warning.
+        ui.root.removeCallbacks(storeSoon)
+        ui.root.postDelayed(storeSoon, 1000)
         val idle = phase == Phase.IDLE
         // Do not turn the screen mid-shot.
         requestedOrientation = if (idle) ActivityInfo.SCREEN_ORIENTATION_FULL_SENSOR

@@ -2,6 +2,7 @@ package com.cameraapp
 
 import android.app.Activity
 import android.app.AlertDialog
+import android.content.res.Configuration
 import android.text.InputFilter
 import android.text.InputType
 import android.view.Gravity
@@ -102,8 +103,11 @@ class PresetDialogs(
         }
         val side = (20 * activity.resources.displayMetrics.density).toInt()
         val frame = FrameLayout(activity).apply { setPadding(side, 0, side, 0); addView(box) }
+        // On its side the screen has no room for a title over the keyboard; the hint says enough.
+        val upright = activity.resources.configuration.orientation == Configuration.ORIENTATION_PORTRAIT
+        val title = if (preset == null) R.string.save_current else R.string.rename
         val dialog = AlertDialog.Builder(activity)
-            .setTitle(if (preset == null) R.string.save_current else R.string.rename)
+            .setTitle(if (upright) activity.getString(title) else null)
             .setView(frame)
             .setNegativeButton(android.R.string.cancel, null)
             .setPositiveButton(R.string.save, null)
