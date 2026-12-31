@@ -7,6 +7,7 @@ import android.text.InputType
 import android.view.Gravity
 import android.view.View
 import android.view.WindowManager
+import android.view.inputmethod.EditorInfo
 import android.widget.EditText
 import android.widget.FrameLayout
 import android.widget.PopupMenu
@@ -96,6 +97,8 @@ class PresetDialogs(
             inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_CAP_SENTENCES
             filters = arrayOf(InputFilter.LengthFilter(40))
             setSingleLine()
+            // Keep the keyboard from filling the screen in landscape.
+            imeOptions = EditorInfo.IME_ACTION_DONE or EditorInfo.IME_FLAG_NO_EXTRACT_UI
         }
         val side = (20 * activity.resources.displayMetrics.density).toInt()
         val frame = FrameLayout(activity).apply { setPadding(side, 0, side, 0); addView(box) }
@@ -109,6 +112,7 @@ class PresetDialogs(
         dialog.show()
         open = dialog
         box.requestFocus()
+        box.setOnEditorActionListener { _, _, _ -> dialog.getButton(AlertDialog.BUTTON_POSITIVE).performClick() }
         // Set here, not in the builder, so that a bad name keeps the dialog open.
         dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
             val name = box.text.toString().trim()

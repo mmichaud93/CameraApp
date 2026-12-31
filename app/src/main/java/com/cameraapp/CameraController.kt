@@ -58,7 +58,7 @@ class CameraController(private val context: Context, private val events: Events)
     interface Events {
         fun onPreview()
         /** A light reading, with the limits of the lens in use: a zoom camera may switch lenses. */
-        fun onMeter(metered: Double, limits: SensorLimits?)
+        fun onMeter(metered: Double, struggling: Boolean, limits: SensorLimits?)
         /** The shutter opened, for [totalNs], or until stopped if that is null. */
         fun onExposing(totalNs: Long?)
         fun onFrames(count: Int)
@@ -336,7 +336,8 @@ class CameraController(private val context: Context, private val events: Events)
             val boost = (result.get(CaptureResult.CONTROL_POST_RAW_SENSITIVITY_BOOST) ?: 100) / 100.0
             lastMeterEvent = now
             val limits = activeLimits(result)
-            main.post { events.onMeter(time.toDouble() * iso * boost, limits) }
+            val struggling = result.get(CaptureResult.CONTROL_AE_STATE) == CameraMetadata.CONTROL_AE_STATE_FLASH_REQUIRED
+            main.post { events.onMeter(time.toDouble() * iso * boost, struggling, limits) }
         }
     }
 

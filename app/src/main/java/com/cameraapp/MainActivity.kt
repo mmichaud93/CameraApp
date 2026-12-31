@@ -6,6 +6,7 @@ import android.content.Intent
 import android.content.pm.ActivityInfo
 import android.content.pm.PackageManager
 import android.content.res.Configuration
+import android.graphics.Bitmap
 import android.graphics.SurfaceTexture
 import android.hardware.camera2.CameraAccessException
 import android.hardware.display.DisplayManager
@@ -68,7 +69,7 @@ class MainActivity : Activity(), CameraController.Events {
     private val timers = mutableMapOf(Mode.PHOTO to 0, Mode.LONG to 2, Mode.LAPSE to 0)
     private var timeNs = 4_000_000_000L
     private var manualIso: Int? = null
-    private var metered: Double? = null
+    private var light: LightReading? = null
     private var activeLimits: SensorLimits? = null
 
     private var resumed = false
@@ -179,6 +180,7 @@ class MainActivity : Activity(), CameraController.Events {
         lapseEnds = prefs.getBoolean("lapseEnds", false)
         tilt = TiltWidth.entries.getOrElse(prefs.getInt("tilt", 0)) { TiltWidth.OFF }
         tiltCentre = prefs.getFloat("tiltCentre", tiltCentre)
+        focus = if (prefs.getBoolean("focusFar", false)) Focus.FAR else Focus.AUTO
         stabilise = prefs.getBoolean("stabilise", false)
         blend = Blend.entries.getOrElse(prefs.getInt("blend", 0)) { Blend.SMOOTH }
         output = Output.entries.getOrElse(prefs.getInt("output", 0)) { Output.PHOTO }
@@ -195,6 +197,7 @@ class MainActivity : Activity(), CameraController.Events {
         .putBoolean("lapseEnds", lapseEnds)
         .putInt("tilt", tilt.ordinal)
         .putFloat("tiltCentre", tiltCentre)
+        .putBoolean("focusFar", focus == Focus.FAR)
         .putBoolean("stabilise", stabilise)
         .putInt("blend", blend.ordinal)
         .putInt("output", output.ordinal)
@@ -248,7 +251,7 @@ class MainActivity : Activity(), CameraController.Events {
             zoom = lens!!.zoom.clamp(1f)
             focus = Focus.AUTO
             zoomLocked = false
-            metered = null
+            light = null
             activeLimits = null
             closeCamera()
             openCamera()
@@ -424,7 +427,8 @@ class MainActivity : Activity(), CameraController.Events {
     }
 
     private fun plan() = (activeLimits ?: lens?.limits)?.let {
-        clip()?.exposure(manualIso, metered, it, blend) ?: ExposurePlan.create(timeNs, manualIso, metered, it, blend)
+        clip()?.exposure(manualIso, light?.needed, it, blend)
+            ?: ExposurePlan.create(timeNs, manualIso, light?.needed, it, blend)
     }
 
     private fun clip() =
@@ -458,11 +462,20 @@ class MainActivity : Activity(), CameraController.Events {
         render()
     }
 
-    override fun onMeter(metered: Double, limits: SensorLimits?) {
+    override fun onMeter(metered: Double, struggling: Boolean, limits: SensorLimits?) {
         if (phase == Phase.EXPOSING) return
         activeLimits = limits
-        this.metered = metered
+        light = LightReading.of(metered, struggling, if (struggling) previewBrightness() else 255)
         renderPlan()
+    }
+
+    private val sample by lazy { Bitmap.createBitmap(24, 32, Bitmap.Config.ARGB_8888) }
+
+    private fun previewBrightness(): Int {
+        ui.preview.getBitmap(sample)
+        val pixels = IntArray(sample.width * sample.height)
+        sample.getPixels(pixels, 0, sample.width, 0, 0, sample.width, sample.height)
+        return pixels.sumOf { ((it shr 16 and 0xFF) * 3 + (it shr 8 and 0xFF) * 6 + (it and 0xFF)) / 10 } / pixels.size
     }
 
     override fun onExposing(totalNs: Long?) {
@@ -671,12 +684,14 @@ class MainActivity : Activity(), CameraController.Events {
             else -> "One ${ShutterTimes.label(plan.frameNs)} frame"
         }
         val ev = plan.evOffset ?: 0.0
-        val light = when {
+        val sure = light?.sure != false
+        val verdict = when {
+            !sure -> if (manualIso == null) "a guess: too dark to measure" else "too dark to measure"
             ev > 0.5 -> String.format(Locale.US, "%.1f stops too bright", ev)
             ev < -0.5 -> String.format(Locale.US, "%.1f stops too dark", -ev)
             else -> "light is good"
         }
-        explain("$what, ISO ${plan.iso}, $light", abs(ev) > 0.5)
+        explain("$what, ISO ${plan.iso}, $verdict", sure && abs(ev) > 0.5)
     }
 
     private fun videoLength(clip: Clip) =
