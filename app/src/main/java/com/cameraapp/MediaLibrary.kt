@@ -36,6 +36,15 @@ class MediaLibrary(private val context: Context) {
             }.orEmpty()
     }
 
+    /** False if Android refused. */
+    fun delete(uri: Uri): Boolean = try {
+        context.contentResolver.delete(uri, null, null)
+        NewShots(context).seen(listOf(uri))
+        true
+    } catch (_: SecurityException) {
+        false
+    }
+
     fun thumbnail(shot: Shot): Bitmap? = try {
         context.contentResolver.loadThumbnail(shot.uri, Size(384, 384), null)
     } catch (_: IOException) {

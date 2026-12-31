@@ -32,7 +32,8 @@ class ViewerActivity : Activity() {
         super.onCreate(savedInstanceState)
         ui = ActivityViewerBinding.inflate(layoutInflater)
         setContentView(ui.root)
-        ui.root.padForBars()
+        window.fillScreen()
+        ui.bar.padForBars() // Only the bar: the picture may use the whole screen.
         ui.back.setOnClickListener { finish() }
         ui.share.setOnClickListener { share() }
         ui.delete.setOnClickListener { askToDelete() }
@@ -45,6 +46,12 @@ class ViewerActivity : Activity() {
                 val moved = to.x - (from?.x ?: return false)
                 if (ui.photo.isZoomed || abs(moved) < far || abs(speedX) < abs(speedY) * 2) return false
                 show(index + if (moved < 0) 1 else -1)
+                return true
+            }
+
+            override fun onSingleTapConfirmed(e: MotionEvent): Boolean {
+                val onBar = ui.bar.visibility == View.VISIBLE && e.y < ui.bar.height
+                if (!onBar) ui.bar.visibility = if (ui.bar.visibility == View.VISIBLE) View.GONE else View.VISIBLE
                 return true
             }
         })
@@ -80,6 +87,7 @@ class ViewerActivity : Activity() {
     private fun show(at: Int) {
         val shot = shots.getOrNull(at) ?: return
         index = at
+        NewShots(applicationContext).seen(listOf(shot.uri))
         ui.title.text = DateFormat.getDateTimeInstance(DateFormat.MEDIUM, DateFormat.SHORT).format(Date(shot.takenAt * 1000))
         ui.video.stopPlayback()
         ui.photo.setImageDrawable(null)
@@ -126,11 +134,7 @@ class ViewerActivity : Activity() {
     }
 
     private fun delete(shot: Shot) {
-        try {
-            contentResolver.delete(shot.uri, null, null)
-        } catch (_: SecurityException) {
-            return say(R.string.cannot_delete)
-        }
+        if (!library.delete(shot.uri)) return say(R.string.cannot_delete)
         shots = shots - shot
         if (shots.isEmpty()) finish() else show(index.coerceAtMost(shots.lastIndex))
     }

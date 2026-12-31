@@ -20,4 +20,13 @@
         android:paddingEnd="6dp"
         android:textColor="@android:color/white"
         android:textSize="12sp" />
+    <View android:id="@+id/dot" style="@style/Dot" />
+    <ImageView
+        android:id="@+id/check"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:layout_gravity="top|start"
+        android:layout_margin="6dp"
+        android:importantForAccessibility="no"
+        android:src="@drawable/ic_check" />
 </com.cameraapp.SquareFrame>

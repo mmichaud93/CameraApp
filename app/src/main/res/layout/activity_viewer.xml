@@ -1,11 +1,23 @@
 <?xml version="1.0" encoding="utf-8"?>
-<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+<FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
     android:layout_width="match_parent"
-    android:layout_height="match_parent"
-    android:orientation="vertical">
-    <LinearLayout
+    android:layout_height="match_parent">
+    <com.cameraapp.ZoomImageView
+        android:id="@+id/photo"
         android:layout_width="match_parent"
-        android:layout_height="48dp"
+        android:layout_height="match_parent"
+        android:contentDescription="@string/photo" />
+    <VideoView
+        android:id="@+id/video"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:layout_gravity="center"
+        android:visibility="gone" />
+    <LinearLayout
+        android:id="@+id/bar"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:background="@color/panel"
         android:gravity="center_vertical">
         <Button android:id="@+id/back" style="@style/BarButton" android:text="@string/back" />
         <TextView
@@ -17,22 +29,11 @@
             android:textColor="@android:color/white"
             android:textSize="14sp" />
         <Button android:id="@+id/share" style="@style/BarButton" android:text="@string/share" />
-        <Button android:id="@+id/delete" style="@style/BarButton" android:text="@string/delete" />
+        <!-- Far enough apart that a slip does not delete. -->
+        <Button
+            android:id="@+id/delete"
+            style="@style/BarButton"
+            android:layout_marginStart="40dp"
+            android:text="@string/delete" />
     </LinearLayout>
-    <FrameLayout
-        android:layout_width="match_parent"
-        android:layout_height="0dp"
-        android:layout_weight="1">
-        <com.cameraapp.ZoomImageView
-            android:id="@+id/photo"
-            android:layout_width="match_parent"
-            android:layout_height="match_parent"
-            android:contentDescription="@string/photo" />
-        <VideoView
-            android:id="@+id/video"
-            android:layout_width="wrap_content"
-            android:layout_height="wrap_content"
-            android:layout_gravity="center"
-            android:visibility="gone" />
-    </FrameLayout>
-</LinearLayout>
+</FrameLayout>

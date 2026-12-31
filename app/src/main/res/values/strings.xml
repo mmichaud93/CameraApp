@@ -36,10 +36,8 @@
     <string name="cannot_open">Cannot open this file</string>
     <string name="cannot_delete">Android will not let this app delete this file</string>
     <string name="presets">Presets</string>
-    <string name="yours">Yours</string>
-    <string name="built_in">Built in</string>
     <string name="no_presets">None yet. Set up the camera, then save.</string>
-    <string name="save_current">Save current settings</string>
+    <string name="save_current">New Preset</string>
     <string name="save">Save</string>
     <string name="close">Close</string>
     <string name="edit">Edit</string>
@@ -51,4 +49,10 @@
     <string name="name_taken">Another preset has this name</string>
     <string name="replace_preset">Replace the preset “%1$s”?</string>
     <string name="delete_preset">Delete the preset “%1$s”?</string>
+    <string name="save_new_preset">Save New Preset</string>
+    <string name="picked">%1$d picked</string>
+    <plurals name="delete_picked">
+        <item quantity="one">Delete this shot for good?</item>
+        <item quantity="other">Delete these %1$d shots for good?</item>
+    </plurals>
 </resources>

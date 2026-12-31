@@ -47,10 +47,25 @@
         <item name="android:textSize">12sp</item>
     </style>
 
-    <style name="Gap">
-        <item name="android:layout_width">0dp</item>
-        <item name="android:layout_height">1dp</item>
-        <item name="android:layout_weight">1</item>
+    <!-- Shows the choice in use; a tap opens the list. -->
+    <style name="DropDown" parent="Chip">
+        <item name="android:layout_height">match_parent</item>
+        <item name="android:autoSizeTextType">none</item>
+        <item name="android:background">@drawable/time_box</item>
+        <item name="android:drawableEnd">@drawable/ic_drop_down</item>
+        <item name="android:gravity">start|center_vertical</item>
+        <item name="android:paddingStart">14dp</item>
+        <item name="android:paddingEnd">10dp</item>
+        <item name="android:textSize">14sp</item>
+    </style>
+
+    <!-- Marks something new. -->
+    <style name="Dot">
+        <item name="android:layout_width">12dp</item>
+        <item name="android:layout_height">12dp</item>
+        <item name="android:layout_gravity">top|end</item>
+        <item name="android:layout_margin">3dp</item>
+        <item name="android:background">@drawable/dot</item>
     </style>
 
     <style name="BarButton" parent="Chip">

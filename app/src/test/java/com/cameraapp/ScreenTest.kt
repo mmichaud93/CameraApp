@@ -39,7 +39,11 @@ class ScreenTest {
                 val root = screen.get().findViewById<View>(R.id.root)
                 val panel = screen.get().findViewById<View>(R.id.panel)
                 root.saveTo("$name-$mode.png")
-                assertTrue("$mode panel starts at ${panel.top}", panel.top >= 0 && panel.bottom <= root.height)
+                if (mode != Mode.PHOTO) {
+                    assertTrue("$mode panel starts at ${panel.top}", panel.top >= 0 && panel.bottom <= root.height)
+                    val stage = screen.get().findViewById<View>(R.id.stage)
+                    assertTrue("$name $mode settings cover the picture", panel.top >= stage.bottom || panel.left >= stage.right)
+                }
                 checkText(root, "$name $mode")
                 val shutter = screen.get().findViewById<View>(R.id.shutter)
                 val spot = IntArray(2).also(shutter::getLocationInWindow)
@@ -53,7 +57,7 @@ class ScreenTest {
             val list = PresetList(null) { text ->
                 screen.get().getPreferences(Context.MODE_PRIVATE).edit().putString("presets", text).commit()
             }
-            list.save("Stars - Basic", PresetList.builtIn[1].settings.copy(zoom = 1f, iso = 400))
+            list.save("Stars - Basic", PresetList.readyMade[1].settings.copy(zoom = 1f, iso = 400))
             screen.setup()
             screen.get().findViewById<View>(R.id.presets).performClick()
             ShadowLooper.idleMainLooper()

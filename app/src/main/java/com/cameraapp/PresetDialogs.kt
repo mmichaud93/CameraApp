@@ -2,7 +2,6 @@ package com.cameraapp
 
 import android.app.Activity
 import android.app.AlertDialog
-import android.content.res.Configuration
 import android.text.InputFilter
 import android.text.InputType
 import android.view.Gravity
@@ -10,7 +9,7 @@ import android.view.View
 import android.view.WindowManager
 import android.view.inputmethod.EditorInfo
 import android.widget.EditText
-import android.widget.FrameLayout
+import android.widget.LinearLayout
 import android.widget.PopupMenu
 import android.widget.TextView
 import com.cameraapp.databinding.DialogPresetsBinding
@@ -35,11 +34,8 @@ class PresetDialogs(
             .setNegativeButton(R.string.close, null)
             .setPositiveButton(R.string.save_current) { _, _ -> askName(null) }
             .show()
-        ui.addHeader(R.string.yours)
-        if (presets.mine.isEmpty()) ui.addNote(R.string.no_presets)
-        for (preset in presets.mine) ui.addRow(preset, true)
-        ui.addHeader(R.string.built_in)
-        for (preset in PresetList.builtIn) ui.addRow(preset, false)
+        if (presets.all.isEmpty()) activity.layoutInflater.inflate(R.layout.item_preset_header, ui.rows, true)
+        for (preset in presets.all) ui.addRow(preset)
     }
 
     /** Closes any dialog, as Android wants before the screen goes away. */
@@ -48,18 +44,7 @@ class PresetDialogs(
         open = null
     }
 
-    private fun DialogPresetsBinding.addHeader(words: Int) {
-        val header = activity.layoutInflater.inflate(R.layout.item_preset_header, rows, false) as TextView
-        header.setText(words)
-        rows.addView(header)
-    }
-
-    private fun DialogPresetsBinding.addNote(words: Int) {
-        addHeader(words)
-        (rows.getChildAt(rows.childCount - 1) as TextView).setTextColor(activity.getColor(R.color.quiet))
-    }
-
-    private fun DialogPresetsBinding.addRow(preset: Preset, mine: Boolean) {
+    private fun DialogPresetsBinding.addRow(preset: Preset) {
         val row = ItemPresetBinding.inflate(activity.layoutInflater, rows, true)
         row.name.text = preset.name
         row.name.setTextColor(
@@ -67,7 +52,6 @@ class PresetDialogs(
         )
         row.summary.text = preset.settings.summary()
         row.root.setOnClickListener { close(); load(preset) }
-        row.edit.visibility = if (mine) View.VISIBLE else View.GONE
         row.edit.setOnClickListener { showMenu(row.edit, preset) }
     }
 
@@ -101,14 +85,21 @@ class PresetDialogs(
             // Keep the keyboard from filling the screen in landscape.
             imeOptions = EditorInfo.IME_ACTION_DONE or EditorInfo.IME_FLAG_NO_EXTRACT_UI
         }
-        val side = (20 * activity.resources.displayMetrics.density).toInt()
-        val frame = FrameLayout(activity).apply { setPadding(side, 0, side, 0); addView(box) }
-        // On its side the screen has no room for a title over the keyboard; the hint says enough.
-        val upright = activity.resources.configuration.orientation == Configuration.ORIENTATION_PORTRAIT
-        val title = if (preset == null) R.string.save_current else R.string.rename
+        val gap = (20 * activity.resources.displayMetrics.density).toInt()
+        // A plain heading, as the usual dialog title leaves no room over the keyboard in landscape.
+        val heading = TextView(activity).apply {
+            setText(if (preset == null) R.string.save_new_preset else R.string.rename)
+            setTextColor(activity.getColor(android.R.color.white))
+            textSize = 18f
+        }
+        val content = LinearLayout(activity).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(gap, gap / 2, gap, 0)
+            addView(heading)
+            addView(box, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, gap * 12 / 5))
+        }
         val dialog = AlertDialog.Builder(activity)
-            .setTitle(if (upright) activity.getString(title) else null)
-            .setView(frame)
+            .setView(content)
             .setNegativeButton(android.R.string.cancel, null)
             .setPositiveButton(R.string.save, null)
             .create()
@@ -123,7 +114,7 @@ class PresetDialogs(
             val taken = presets.find(name)
             when {
                 name.isEmpty() -> box.error = activity.getString(R.string.name_needed)
-                PresetList.builtIn.any { it.name.equals(name, true) } || preset != null && taken != null && taken != preset ->
+                preset != null && taken != null && taken != preset ->
                     box.error = activity.getString(R.string.name_taken)
                 preset != null -> { presets.rename(preset, name); refresh() }
                 taken != null -> askToReplace(taken)

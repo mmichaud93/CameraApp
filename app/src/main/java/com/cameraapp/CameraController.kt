@@ -542,7 +542,7 @@ class CameraController(private val context: Context, private val events: Events)
             return done("Could not finish the video: ${e.message}")
         }
         val took = ShutterTimes.label(ending.lastTimestamp - ending.firstTimestamp + ending.plan.intervalNs)
-        done(String.format(Locale.US, "Saved: a %.1f s video of %s, %d frames",
+        done(String.format(Locale.US, "Saved: a %.1fs video of %s, %d frames",
             video.frames / Clip.FPS.toDouble(), took, video.frames))
     }
 

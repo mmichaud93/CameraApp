@@ -56,13 +56,13 @@ data class Settings(
             }
             Mode.LAPSE -> {
                 add("Time-lapse")
-                add("every ${BigDecimal.valueOf(everyNs, 9).stripTrailingZeros().toPlainString()} s")
+                add("every ${BigDecimal.valueOf(everyNs, 9).stripTrailingZeros().toPlainString()}s")
                 add(if (lapseNs == null) "until you stop" else "for ${ShutterTimes.label(lapseNs)}")
             }
         }
         if (focus == Focus.FAR) add("focus far")
         if (stabilise) add("steady")
-        if (timerSeconds > 0) add("$timerSeconds s timer")
+        if (timerSeconds > 0) add("${timerSeconds}s timer")
         if (tilt != TiltWidth.OFF) add("tilt-shift")
         if (zoom != null) add(String.format(java.util.Locale.US, "%.1fx zoom", zoom))
     }.joinToString(", ")
@@ -106,27 +106,30 @@ data class Settings(
 
 data class Preset(val name: String, val settings: Settings)
 
-/** The user's presets in the order they were saved. [write] stores them as text. */
+/** The presets, newest first. [write] stores them as text. */
 class PresetList(stored: String?, private val write: (String) -> Unit) {
 
-    var mine: List<Preset> = read(stored)
+    var all: List<Preset> = read(stored)
         private set
 
-    fun find(name: String) = mine.firstOrNull { it.name.equals(name, ignoreCase = true) }
+    /** Adds the ready-made presets, once; after that they are the user's to change or delete. */
+    fun addReadyMade() = change(all + readyMade.filter { find(it.name) == null })
+
+    fun find(name: String) = all.firstOrNull { it.name.equals(name, ignoreCase = true) }
 
     /** Adds a preset, or replaces the one with that name. */
     fun save(name: String, settings: Settings) {
         val preset = Preset(name, settings.trimmed())
         val old = find(name)
-        change(if (old == null) mine + preset else mine.map { if (it == old) preset else it })
+        change(if (old == null) listOf(preset) + all else all.map { if (it == old) preset else it })
     }
 
-    fun rename(preset: Preset, name: String) = change(mine.map { if (it == preset) it.copy(name = name) else it })
+    fun rename(preset: Preset, name: String) = change(all.map { if (it == preset) it.copy(name = name) else it })
 
-    fun delete(preset: Preset) = change(mine - preset)
+    fun delete(preset: Preset) = change(all - preset)
 
     private fun change(next: List<Preset>) {
-        mine = next
+        all = next
         val json = JSONArray()
         for (preset in next) json.put(JSONObject().put("name", preset.name).put("settings", preset.settings.toJson()))
         write(json.toString())
@@ -150,7 +153,7 @@ class PresetList(stored: String?, private val write: (String) -> Unit) {
         private const val MINUTE = 60 * SECOND
 
         /** Starting points. The star ones want a tripod and a dark sky. */
-        val builtIn = listOf(
+        val readyMade = listOf(
             // Longer than about 20 s and stars turn into short lines.
             Preset("Stars - Photo", long(16 * SECOND, 800, Blend.ADD, focus = Focus.FAR)),
             Preset("Stars - Video", long(30 * MINUTE, 800, Blend.SMOOTH, Output.BLUR_VIDEO, 8 * SECOND, Focus.FAR)),

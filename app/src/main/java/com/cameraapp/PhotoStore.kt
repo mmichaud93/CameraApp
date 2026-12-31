@@ -31,6 +31,7 @@ class PhotoStore(private val context: Context) {
         context.contentResolver.openFileDescriptor(uri, "rw") ?: throw IOException("Cannot write the video")
 
     fun publish(uri: Uri) {
+        NewShots(context).add(uri)
         val values = ContentValues().apply { put(MediaStore.MediaColumns.IS_PENDING, 0) }
         context.contentResolver.update(uri, values, null, null)
     }

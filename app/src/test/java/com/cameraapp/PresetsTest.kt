@@ -18,15 +18,15 @@ class PresetsTest {
 
     @Test fun `a saved preset survives a restart`() {
         list().save("Stars - Basic", stars)
-        assertEquals(listOf(Preset("Stars - Basic", stars)), list().mine)
+        assertEquals(listOf(Preset("Stars - Basic", stars)), list().all)
         list().save("Auto", Settings(Mode.LAPSE, everyNs = second / 2, lapseNs = 600 * second))
-        assertEquals(listOf("Stars - Basic", "Auto"), list().mine.map { it.name })
-        assertNull(list().mine[1].settings.iso)
-        assertEquals(600 * second, list().mine[1].settings.lapseNs)
+        assertEquals(listOf("Auto", "Stars - Basic"), list().all.map { it.name })
+        assertNull(list().all[0].settings.iso)
+        assertEquals(600 * second, list().all[0].settings.lapseNs)
     }
 
     @Test fun `built-in presets survive storage too`() {
-        for (preset in PresetList.builtIn) {
+        for (preset in PresetList.readyMade) {
             list().save(preset.name, preset.settings)
             assertEquals(preset.settings, list().find(preset.name)!!.settings)
         }
@@ -37,15 +37,24 @@ class PresetsTest {
         list.save("A", stars)
         list.save("B", Settings())
         list.save("a", stars.copy(iso = 100))
-        assertEquals(2, list.mine.size)
+        assertEquals(2, list.all.size)
         assertEquals(100, list.find("A")!!.settings.iso)
-        list.rename(list.mine[0], "C")
+        list.rename(list.find("a")!!, "C")
         list.delete(list.find("B")!!)
-        assertEquals(listOf("C"), list().mine.map { it.name })
+        assertEquals(listOf("C"), list().all.map { it.name })
+    }
+
+    @Test fun `ready-made presets join the list and keep out of the way`() {
+        list().save("clouds", stars)
+        list().addReadyMade()
+        assertEquals(PresetList.readyMade.size, list().all.size)
+        assertEquals(stars, list().find("Clouds")!!.settings)
+        list().delete(list().find("Fireworks")!!)
+        assertNull(list().find("Fireworks"))
     }
 
     @Test fun `only what the mode uses counts`() {
-        val clouds = PresetList.builtIn.first { it.name == "Clouds" }.settings
+        val clouds = PresetList.readyMade.first { it.name == "Clouds" }.settings
         val now = clouds.copy(zoom = 3f, timeNs = 77 * second, blend = Blend.ADD, iso = 200)
         assertTrue(clouds.matches(now))
         assertFalse(clouds.matches(now.copy(everyNs = second)))
@@ -54,15 +63,15 @@ class PresetsTest {
     }
 
     @Test fun `damaged or older text does no harm`() {
-        for (text in listOf("", "nonsense", "{}", "[1]")) assertTrue(PresetList(text) {}.mine.isEmpty())
+        for (text in listOf("", "nonsense", "{}", "[1]")) assertTrue(PresetList(text) {}.all.isEmpty())
         val old = PresetList("""[{"name":"Old","settings":{"mode":"LONG","blend":"GONE"}}]""") {}
-        assertEquals(Settings(Mode.LONG), old.mine.single().settings)
+        assertEquals(Settings(Mode.LONG), old.all.single().settings)
     }
 
     @Test fun `built-in presets can run`() {
         val limits = SensorLimits(26_000, 8_300_000_000, 48, 1142, 33_333_333)
-        assertEquals(PresetList.builtIn.size, PresetList.builtIn.map { it.name }.toSet().size)
-        for ((name, s) in PresetList.builtIn) {
+        assertEquals(PresetList.readyMade.size, PresetList.readyMade.map { it.name }.toSet().size)
+        for ((name, s) in PresetList.readyMade) {
             assertEquals(name, s, s.trimmed())
             println("$name: ${s.summary()}")
             if (s.mode == Mode.LONG && s.output != Output.PHOTO) {
