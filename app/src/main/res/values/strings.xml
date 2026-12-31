@@ -35,4 +35,20 @@
     <string name="delete_video">Delete this video for good?</string>
     <string name="cannot_open">Cannot open this file</string>
     <string name="cannot_delete">Android will not let this app delete this file</string>
+    <string name="presets">Presets</string>
+    <string name="yours">Yours</string>
+    <string name="built_in">Built in</string>
+    <string name="no_presets">None yet. Set up the camera, then save.</string>
+    <string name="save_current">Save current settings</string>
+    <string name="save">Save</string>
+    <string name="close">Close</string>
+    <string name="edit">Edit</string>
+    <string name="rename">Rename</string>
+    <string name="replace">Replace</string>
+    <string name="update_preset">Update to current settings</string>
+    <string name="preset_name">Name, such as Stars - Basic</string>
+    <string name="name_needed">Type a name</string>
+    <string name="name_taken">Another preset has this name</string>
+    <string name="replace_preset">Replace the preset “%1$s”?</string>
+    <string name="delete_preset">Delete the preset “%1$s”?</string>
 </resources>

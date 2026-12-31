@@ -34,6 +34,7 @@
             android:background="@color/panel"
             android:baselineAligned="false"
             android:gravity="center_vertical">
+            <Button android:id="@+id/presets" style="@style/Option" android:layout_weight="1.5" />
             <Button android:id="@+id/timer" style="@style/Option" />
             <Button android:id="@+id/focus" style="@style/Option" />
             <Button android:id="@+id/stabiliser" style="@style/Option" />

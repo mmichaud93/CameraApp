@@ -15,6 +15,7 @@ import android.os.Looper
 import android.os.SystemClock
 import android.text.Editable
 import android.text.SpannableString
+import android.text.TextUtils
 import android.text.TextWatcher
 import android.text.style.ForegroundColorSpan
 import android.view.Gravity
@@ -43,6 +44,8 @@ class MainActivity : Activity(), CameraController.Events {
 
     private lateinit var ui: ActivityMainBinding
     private lateinit var camera: CameraController
+    private lateinit var presets: PresetList
+    private lateinit var dialogs: PresetDialogs
     private val prefs by lazy { getPreferences(MODE_PRIVATE) }
     private val clock = Handler(Looper.getMainLooper())
 
@@ -116,6 +119,8 @@ class MainActivity : Activity(), CameraController.Events {
         // Turning from one landscape side to the other changes no size, so only this reports it.
         getSystemService(DisplayManager::class.java).registerDisplayListener(turned, clock)
         ui.root.addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ -> ui.root.post(::arrange) }
+        presets = PresetList(prefs.getString("presets", null)) { prefs.edit().putString("presets", it).apply() }
+        dialogs = PresetDialogs(this, presets, ::settings, ::use, ::render)
         load()
         connectControls()
         render()
@@ -130,6 +135,7 @@ class MainActivity : Activity(), CameraController.Events {
     override fun onDestroy() {
         getSystemService(DisplayManager::class.java).unregisterDisplayListener(turned)
         loader.shutdown()
+        dialogs.close()
         super.onDestroy()
     }
 
@@ -270,6 +276,7 @@ class MainActivity : Activity(), CameraController.Events {
             }
             render()
         }
+        ui.presets.setOnClickListener { endTyping(); dialogs.showList() }
         ui.timer.setOnClickListener {
             timers[mode] = when (timers[mode]) { 0 -> 2; 2 -> 10; else -> 0 }
             render()
@@ -340,6 +347,44 @@ class MainActivity : Activity(), CameraController.Events {
         ready = false
         camera.setMode(value, wantsVideo)
         render()
+    }
+
+    // Presets
+
+    private fun settings() = Settings(
+        mode, zoom, focus, stabilise, timers.getValue(mode), tilt, tiltCentre, timeNs, manualIso, blend, output, eachNs,
+        everyNs, if (lapseEnds) lapseNs else null,
+    )
+
+    private fun use(preset: Preset) {
+        val wanted = preset.settings
+        if (phase != Phase.IDLE) return
+        if (wanted.mode == Mode.LONG && lens?.limits == null) return finish("This lens gives apps no control of the shutter")
+        mode = wanted.mode
+        focus = wanted.focus
+        stabilise = wanted.stabilise
+        timers[mode] = wanted.timerSeconds
+        tilt = wanted.tilt
+        if (tilt != TiltWidth.OFF) tiltCentre = wanted.tiltCentre
+        if (wanted.zoom != null) zoom = lens?.zoom?.clamp(wanted.zoom) ?: zoom
+        if (mode == Mode.LONG) {
+            timeNs = wanted.timeNs
+            manualIso = wanted.iso
+            blend = wanted.blend
+            output = wanted.output
+            if (output != Output.PHOTO) eachNs = wanted.eachNs
+        }
+        if (mode == Mode.LAPSE) {
+            everyNs = wanted.everyNs
+            lapseEnds = wanted.lapseNs != null
+            if (wanted.lapseNs != null) lapseNs = wanted.lapseNs
+        }
+        camera.setZoom(zoom)
+        camera.setStabilise(stabilise)
+        camera.setFocus(focus)
+        ready = false
+        camera.setMode(mode, wantsVideo)
+        finish("Loaded ${preset.name}")
     }
 
     // Shutter
@@ -549,6 +594,9 @@ class MainActivity : Activity(), CameraController.Events {
         ui.zoomLock.text = if (zoomLocked) "Zoom locked" else "Lock zoom"
         ui.zoomLock.isSelected = zoomLocked
 
+        val now = settings()
+        val inUse = (presets.mine + PresetList.builtIn).firstOrNull { it.settings.matches(now) }
+        ui.presets.show("Presets", inUse?.name ?: "None", inUse != null)
         ui.timer.show("Timer", timers[mode]?.takeIf { it > 0 }?.let { "$it s" } ?: "Off", timers[mode] != 0)
         ui.focus.show("Focus", focus.label, focus != Focus.AUTO)
         ui.stabiliser.show("Steady", if (stabilise) "On" else "Off", stabilise)
@@ -581,7 +629,7 @@ class MainActivity : Activity(), CameraController.Events {
         ui.isoBar.max = stops.lastIndex
         ui.isoBar.progress = manualIso?.let { iso -> stops.indices.minBy { abs((stops[it] ?: 0) - iso) } } ?: 0
         val fixed = listOf(
-            ui.timer, ui.focus, ui.tilt, ui.isoBar, ui.eachBar, ui.runOpen, ui.runSet,
+            ui.presets, ui.timer, ui.focus, ui.tilt, ui.isoBar, ui.eachBar, ui.runOpen, ui.runSet,
             ui.minutes, ui.seconds, ui.everySeconds, ui.forMinutes, ui.forSeconds,
         ) + (looks + outputs + tabs).map { it.first }
         for (control in fixed) control.isEnabled = idle
@@ -645,7 +693,9 @@ class MainActivity : Activity(), CameraController.Events {
 
     /** The name in white, and the value under it, lit if it is not the usual one. */
     private fun Button.show(name: String, value: String, lit: Boolean) {
-        val words = SpannableString("$name\n$value")
+        val room = (width - paddingLeft - paddingRight).toFloat()
+        val short = if (room > 0) TextUtils.ellipsize(value, paint, room, TextUtils.TruncateAt.END) else value
+        val words = SpannableString("$name\n$short")
         val colour = getColor(if (lit) R.color.accent else R.color.quiet)
         words.setSpan(ForegroundColorSpan(colour), name.length + 1, words.length, 0)
         text = words

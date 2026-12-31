@@ -12,8 +12,8 @@ android {
         applicationId = "com.cameraapp"
         minSdk = 30 // CONTROL_ZOOM_RATIO arrived in API 30
         targetSdk = 36
-        versionCode = 7
-        versionName = "0.5.0"
+        versionCode = 8
+        versionName = "0.6.0"
     }
 
     compileOptions {
@@ -30,5 +30,6 @@ kotlin {
 
 dependencies {
     testImplementation("junit:junit:4.13.2")
+    testImplementation("org.json:json:20240303")
     testImplementation("org.robolectric:robolectric:4.16")
 }

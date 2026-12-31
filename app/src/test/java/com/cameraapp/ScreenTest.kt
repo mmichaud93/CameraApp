@@ -7,6 +7,7 @@ import android.view.View
 import android.view.ViewGroup
 import android.widget.TextView
 import java.io.File
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -14,6 +15,7 @@ import org.robolectric.Robolectric
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
+import org.robolectric.shadows.ShadowDialog
 import org.robolectric.shadows.ShadowLooper
 
 /** Opens the camera screen in each mode, both ways up. Pictures land in build/screens. */
@@ -43,6 +45,21 @@ class ScreenTest {
                 val spot = IntArray(2).also(shutter::getLocationInWindow)
                 assertTrue("$mode shutter is off the screen", spot[1] + shutter.height <= root.height)
             }
+        }
+    }
+
+    @Test @Config(qualifiers = "w411dp-h891dp-port-xhdpi") fun presets() {
+        Robolectric.buildActivity(MainActivity::class.java).use { screen ->
+            val list = PresetList(null) { text ->
+                screen.get().getPreferences(Context.MODE_PRIVATE).edit().putString("presets", text).commit()
+            }
+            list.save("Stars - Basic", PresetList.builtIn[1].settings.copy(zoom = 1f, iso = 400))
+            screen.setup()
+            screen.get().findViewById<View>(R.id.presets).performClick()
+            ShadowLooper.idleMainLooper()
+            ShadowDialog.getLatestDialog().window!!.decorView.saveTo("presets.png")
+            assertNotNull(PresetList(screen.get().getPreferences(Context.MODE_PRIVATE).getString("presets", null)) {}
+                .find("stars - basic"))
         }
     }
 
