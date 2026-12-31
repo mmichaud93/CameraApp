@@ -26,6 +26,10 @@ class TiltOverlay(context: Context, attrs: AttributeSet?) : View(context, attrs)
         invalidate()
     }
 
+    /** Asks for no room of its own, so that the picture alone sets the size of the stage. */
+    override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) =
+        setMeasuredDimension(resolveSize(0, widthMeasureSpec), resolveSize(0, heightMeasureSpec))
+
     override fun onDraw(canvas: Canvas) {
         val h = height.toFloat()
         val top = (centre - half) * h

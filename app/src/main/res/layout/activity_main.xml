@@ -118,9 +118,9 @@
         android:layout_height="40dp"
         android:baselineAligned="false"
         android:gravity="center_vertical">
-        <Button android:id="@+id/modeLong" style="@style/ModeTab" android:text="@string/long_exposure" />
-        <Button android:id="@+id/modePhoto" style="@style/ModeTab" android:text="@string/photo" />
-        <Button android:id="@+id/modeLapse" style="@style/ModeTab" android:text="@string/time_lapse" />
+        <Button android:id="@+id/modeLong" style="@style/ModeTab" android:layout_weight="1.35" android:text="@string/long_exposure" />
+        <Button android:id="@+id/modePhoto" style="@style/ModeTab" android:layout_weight="0.8" android:text="@string/photo" />
+        <Button android:id="@+id/modeLapse" style="@style/ModeTab" android:layout_weight="1.1" android:text="@string/time_lapse" />
     </LinearLayout>
 
     <LinearLayout
